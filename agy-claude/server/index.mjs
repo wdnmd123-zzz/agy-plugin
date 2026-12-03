@@ -27,10 +27,12 @@ function parseArg(prefix, fallback) {
 
 const DATA_DIR = parseArg('--data-dir=', path.join(PLUGIN_ROOT, '.data'));
 const RUNS_DIR = path.join(DATA_DIR, 'runs');
+const UPLOADS_DIR = path.join(DATA_DIR, 'uploads');
 const CONFIG_FILE = path.join(DATA_DIR, 'config.json');
 const UI_HTML_PATH = process.env.CLAUDE_CODE_APP_HTML || path.join(PLUGIN_ROOT, 'ui', 'dist', 'app.html');
 
 fs.mkdirSync(RUNS_DIR, { recursive: true });
+fs.mkdirSync(UPLOADS_DIR, { recursive: true });
 
 // ---------------------------------------------------------------------------
 // Claude Code CLI & ~/.claude/settings.json discovery (never reads secrets)
@@ -164,6 +166,393 @@ function saveConfig(patch) {
   currentConfig = next;
   fs.writeFileSync(CONFIG_FILE, JSON.stringify(currentConfig, null, 2), 'utf8');
   return currentConfig;
+}
+
+// ---------------------------------------------------------------------------
+// Skills discovery, workspace context indexing & local file uploads
+// ---------------------------------------------------------------------------
+
+const MAX_UPLOAD_BYTES = 15 * 1024 * 1024; // 15 MiB per file
+const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.svg']);
+const IGNORED_DIRS = new Set([
+  '.git',
+  'node_modules',
+  '.next',
+  '.nuxt',
+  'dist',
+  'build',
+  'out',
+  'target',
+  '__pycache__',
+  '.venv',
+  'venv',
+  '.idea',
+  '.cache',
+  'coverage',
+  '.turbo',
+  '.parcel-cache',
+  '.svelte-kit',
+  'bin',
+  'obj',
+]);
+
+function parseFrontmatter(content) {
+  const result = {};
+  if (typeof content !== 'string') return result;
+  const match = content.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+  if (!match) return result;
+  const lines = match[1].split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const kv = line.match(/^([A-Za-z0-9_-]+):\s*(.*)$/);
+    if (!kv) continue;
+    const key = kv[1];
+    let val = kv[2].trim();
+    if (val === '>' || val === '>-' || val === '|' || val === '|-') {
+      const chunks = [];
+      for (let j = i + 1; j < lines.length; j++) {
+        if (/^[ \t]+/.test(lines[j])) {
+          chunks.push(lines[j].trim());
+          i = j;
+        } else if (lines[j].trim() === '') {
+          chunks.push('');
+          i = j;
+        } else {
+          break;
+        }
+      }
+      val = chunks.join(val.startsWith('|') ? '\n' : ' ').trim();
+    } else if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+      val = val.slice(1, -1);
+    }
+    result[key] = val;
+  }
+  return result;
+}
+
+function extractFirstHeadingOrParagraph(content) {
+  if (typeof content !== 'string') return '';
+  const body = content.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, '').trim();
+  const lines = body.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  for (const l of lines) {
+    if (l.startsWith('#')) {
+      return l.replace(/^#+\s*/, '').trim();
+    }
+    return l.slice(0, 140);
+  }
+  return '';
+}
+
+function scanSkillsDir(dirPath, source, seen, out) {
+  if (!dirPath || !fs.existsSync(dirPath)) return;
+  let entries;
+  try {
+    entries = fs.readdirSync(dirPath, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const ent of entries) {
+    if (!ent.isDirectory() && !ent.isSymbolicLink()) continue;
+    const skillDir = path.join(dirPath, ent.name);
+    const skillFile = path.join(skillDir, 'SKILL.md');
+    if (!fs.existsSync(skillFile)) continue;
+    try {
+      const content = fs.readFileSync(skillFile, 'utf8');
+      const fm = parseFrontmatter(content);
+      if (String(fm['user-invocable'] || '').toLowerCase() === 'false') continue;
+      const name = (fm.name || ent.name).trim();
+      if (!name || seen.has(name)) continue;
+      seen.add(name);
+      const description = (fm.description || extractFirstHeadingOrParagraph(content) || '').replace(/\s+/g, ' ').trim();
+      out.push({
+        name,
+        command: `/${name}`,
+        description: truncateText(description, 160),
+        source,
+        filePath: skillFile,
+      });
+    } catch {
+      // skip unreadable skill
+    }
+  }
+}
+
+function scanCommandsDir(baseDir, source, seen, out, prefix = '') {
+  if (!baseDir || !fs.existsSync(baseDir)) return;
+  let entries;
+  try {
+    entries = fs.readdirSync(baseDir, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const ent of entries) {
+    const full = path.join(baseDir, ent.name);
+    if (ent.isDirectory()) {
+      const nextPrefix = prefix ? `${prefix}:${ent.name}` : ent.name;
+      scanCommandsDir(full, source, seen, out, nextPrefix);
+    } else if (ent.isFile() && ent.name.toLowerCase().endsWith('.md')) {
+      const stem = ent.name.slice(0, -3);
+      const name = prefix ? `${prefix}:${stem}` : stem;
+      if (!name || seen.has(name)) continue;
+      try {
+        const content = fs.readFileSync(full, 'utf8');
+        const fm = parseFrontmatter(content);
+        if (String(fm['user-invocable'] || '').toLowerCase() === 'false') continue;
+        const resolvedName = (fm.name || name).trim();
+        if (!resolvedName || seen.has(resolvedName)) continue;
+        seen.add(resolvedName);
+        const description = (fm.description || extractFirstHeadingOrParagraph(content) || '').replace(/\s+/g, ' ').trim();
+        out.push({
+          name: resolvedName,
+          command: `/${resolvedName}`,
+          description: truncateText(description, 160),
+          source,
+          filePath: full,
+        });
+      } catch {
+        // skip unreadable command
+      }
+    }
+  }
+}
+
+function scanInstalledClaudePluginSkills(seen, out) {
+  const pluginsRoot = path.join(os.homedir(), '.claude', 'plugins');
+  const installedFile = path.join(pluginsRoot, 'installed_plugins.json');
+  if (!fs.existsSync(installedFile)) return;
+  try {
+    const data = JSON.parse(fs.readFileSync(installedFile, 'utf8'));
+    const pluginMap = data?.plugins && typeof data.plugins === 'object' ? data.plugins : data;
+    if (!pluginMap || typeof pluginMap !== 'object') return;
+    for (const val of Object.values(pluginMap)) {
+      const installs = Array.isArray(val) ? val : [val];
+      for (const inst of installs) {
+        const installPath = inst?.installPath;
+        if (!installPath || !fs.existsSync(installPath)) continue;
+        scanSkillsDir(path.join(installPath, 'skills'), 'plugin', seen, out);
+        scanCommandsDir(path.join(installPath, 'commands'), 'plugin', seen, out);
+      }
+    }
+  } catch {
+    // ignore plugin scan errors
+  }
+}
+
+function discoverSkills(cwd) {
+  const effCwd = (cwd && cwd.trim()) || currentConfig.defaultCwd || '';
+  const seen = new Set();
+  const skills = [];
+
+  if (effCwd && fs.existsSync(effCwd)) {
+    scanSkillsDir(path.join(effCwd, '.claude', 'skills'), 'project', seen, skills);
+    scanCommandsDir(path.join(effCwd, '.claude', 'commands'), 'project', seen, skills);
+  }
+
+  const userClaudeDir = path.join(os.homedir(), '.claude');
+  scanSkillsDir(path.join(userClaudeDir, 'skills'), 'user', seen, skills);
+  scanCommandsDir(path.join(userClaudeDir, 'commands'), 'user', seen, skills);
+  scanInstalledClaudePluginSkills(seen, skills);
+
+  skills.sort((a, b) => a.name.localeCompare(b.name));
+
+  // Built-in panel/CLI commands appended at the end if not shadowed
+  const builtins = [
+    { name: 'clear', command: '/clear', description: '清空当前上下文，新建独立会话', source: 'builtin', action: 'new' },
+    { name: 'compact', command: '/compact', description: '压缩当前会话上下文以节省 token', source: 'builtin' },
+  ];
+  for (const b of builtins) {
+    if (!seen.has(b.name)) {
+      seen.add(b.name);
+      skills.push(b);
+    }
+  }
+
+  return skills;
+}
+
+const workspaceIndexCache = new Map(); // cwd -> { ts, items, truncated }
+
+function indexWorkspace(cwd, forceRefresh = false) {
+  const effCwd = (cwd && cwd.trim()) || currentConfig.defaultCwd || '';
+  if (!effCwd || !fs.existsSync(effCwd)) {
+    return { cwd: effCwd, items: [], truncated: false };
+  }
+  const resolvedRoot = path.resolve(effCwd);
+  const cached = workspaceIndexCache.get(resolvedRoot);
+  if (!forceRefresh && cached && Date.now() - cached.ts < 8000) {
+    return { cwd: resolvedRoot, items: cached.items, truncated: cached.truncated };
+  }
+
+  const items = [];
+  const maxItems = 2500;
+  const maxDepth = 6;
+  let truncated = false;
+
+  const queue = [{ dir: resolvedRoot, rel: '', depth: 0 }];
+  while (queue.length > 0 && items.length < maxItems) {
+    const { dir, rel, depth } = queue.shift();
+    let entries;
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    entries.sort((a, b) => {
+      if (a.isDirectory() !== b.isDirectory()) return a.isDirectory() ? -1 : 1;
+      return a.name.localeCompare(b.name);
+    });
+    for (const ent of entries) {
+      if (ent.name.startsWith('.') && ent.name !== '.claude' && ent.name !== '.env.example') {
+        if (IGNORED_DIRS.has(ent.name)) continue;
+      }
+      if (ent.isDirectory() && IGNORED_DIRS.has(ent.name)) continue;
+      const fullPath = path.join(dir, ent.name);
+      const relPath = rel ? `${rel}/${ent.name}` : ent.name;
+      const isDir = ent.isDirectory();
+      const ext = isDir ? '' : path.extname(ent.name).toLowerCase();
+      items.push({
+        name: ent.name,
+        relPath,
+        path: fullPath,
+        isDir,
+        ext,
+        isImage: IMAGE_EXTS.has(ext),
+      });
+      if (items.length >= maxItems) {
+        truncated = true;
+        break;
+      }
+      if (isDir && depth < maxDepth) {
+        queue.push({ dir: fullPath, rel: relPath, depth: depth + 1 });
+      }
+    }
+  }
+
+  workspaceIndexCache.set(resolvedRoot, { ts: Date.now(), items, truncated });
+  return { cwd: resolvedRoot, items, truncated };
+}
+
+function searchWorkspaceFiles(cwd, query = '', forceRefresh = false) {
+  const { cwd: resolvedCwd, items, truncated } = indexWorkspace(cwd, forceRefresh);
+  const q = String(query || '').trim().toLowerCase();
+  let matched;
+  if (!q) {
+    // Prefer files near root first
+    matched = [...items].sort((a, b) => {
+      const da = a.relPath.split('/').length;
+      const db = b.relPath.split('/').length;
+      if (da !== db) return da - db;
+      if (a.isDir !== b.isDir) return a.isDir ? 1 : -1;
+      return a.relPath.localeCompare(b.relPath);
+    });
+  } else {
+    const scored = [];
+    for (const it of items) {
+      const nameL = it.name.toLowerCase();
+      const relL = it.relPath.toLowerCase();
+      let score = -1;
+      if (nameL === q) score = 0;
+      else if (nameL.startsWith(q)) score = 1;
+      else if (nameL.includes(q)) score = 2;
+      else if (relL.includes(q)) score = 3;
+      if (score >= 0) {
+        scored.push({ it, score });
+      }
+    }
+    scored.sort((a, b) => {
+      if (a.score !== b.score) return a.score - b.score;
+      if (a.it.isDir !== b.it.isDir) return a.it.isDir ? 1 : -1;
+      return a.it.relPath.length - b.it.relPath.length || a.it.relPath.localeCompare(b.it.relPath);
+    });
+    matched = scored.map((s) => s.it);
+  }
+  return {
+    cwd: resolvedCwd,
+    files: matched.slice(0, 60),
+    total: items.length,
+    truncated,
+  };
+}
+
+function saveUploadedFile({ name, mimeType, base64 }) {
+  if (!base64 || typeof base64 !== 'string') {
+    throw new Error('缺少文件内容');
+  }
+  const cleanB64 = base64.includes(',') ? base64.slice(base64.indexOf(',') + 1) : base64;
+  const buf = Buffer.from(cleanB64, 'base64');
+  if (buf.length === 0) {
+    throw new Error('文件为空');
+  }
+  if (buf.length > MAX_UPLOAD_BYTES) {
+    throw new Error(`文件超过 15MB 限制 (${(buf.length / 1024 / 1024).toFixed(1)}MB)`);
+  }
+  const rawName = path.basename(String(name || 'attachment')).replace(/[<>:"/\\|?*\x00-\x1f]/g, '_');
+  const safeName = rawName || 'attachment';
+  const ext = path.extname(safeName).toLowerCase();
+  const id = `up_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`;
+  const storedName = `${id}_${safeName}`;
+  const destPath = path.join(UPLOADS_DIR, storedName);
+  fs.writeFileSync(destPath, buf);
+  const isImage = Boolean((mimeType && mimeType.startsWith('image/')) || IMAGE_EXTS.has(ext));
+  return {
+    id,
+    kind: 'upload',
+    name: safeName,
+    path: destPath,
+    size: buf.length,
+    mimeType: mimeType || '',
+    isImage,
+  };
+}
+
+function deleteUploadedFile(filePath) {
+  if (!filePath || typeof filePath !== 'string') return;
+  const resolved = path.resolve(filePath);
+  const uploadsRoot = path.resolve(UPLOADS_DIR);
+  if (!resolved.startsWith(uploadsRoot + path.sep)) return;
+  try {
+    if (fs.existsSync(resolved)) fs.unlinkSync(resolved);
+  } catch {
+    // ignore
+  }
+}
+
+function normalizeAttachments(attachments) {
+  if (!Array.isArray(attachments)) return [];
+  const clean = [];
+  for (const a of attachments) {
+    if (!a || typeof a.path !== 'string' || !a.path.trim()) continue;
+    const absPath = path.resolve(a.path.trim());
+    if (!fs.existsSync(absPath)) continue;
+    const ext = path.extname(absPath).toLowerCase();
+    clean.push({
+      id: typeof a.id === 'string' ? a.id : crypto.randomBytes(4).toString('hex'),
+      kind: a.kind === 'upload' ? 'upload' : 'context',
+      name: (typeof a.name === 'string' && a.name.trim()) || path.basename(absPath),
+      relPath: typeof a.relPath === 'string' ? a.relPath : '',
+      path: absPath,
+      isDir: Boolean(a.isDir),
+      isImage: Boolean(a.isImage || IMAGE_EXTS.has(ext)),
+      size: typeof a.size === 'number' ? a.size : 0,
+    });
+  }
+  return clean;
+}
+
+function buildEffectivePrompt(userPrompt, attachments) {
+  const base = (userPrompt || '').trim();
+  if (!attachments || attachments.length === 0) return base;
+  const header = base || '请查看并分析以下附加的文件或上下文：';
+  const lines = attachments.map((a) => {
+    if (a.kind === 'upload') {
+      const tag = a.isImage ? '上传图片（请使用 Read 工具查看图片内容）' : '上传文件';
+      return `- [${tag}] ${a.name} → ${a.path}`;
+    }
+    const tag = a.isDir ? '工作区目录' : a.isImage ? '工作区图片（可用 Read 工具查看）' : '工作区文件';
+    const label = a.relPath || a.name;
+    return `- [${tag}] ${label} → ${a.path}`;
+  });
+  return `${header}\n\n<attached_context>\n${lines.join('\n')}\n</attached_context>`;
 }
 
 // ---------------------------------------------------------------------------
@@ -559,7 +948,17 @@ function notifyFinishWaiters(runId) {
   }
 }
 
-function startRun({ prompt, title, cwd, resumeSessionId, model, effort, permissionMode, source = 'antigravity' }) {
+function startRun({
+  prompt,
+  title,
+  cwd,
+  resumeSessionId,
+  model,
+  effort,
+  permissionMode,
+  source = 'antigravity',
+  attachments = [],
+}) {
   const effModel = (model && model.trim()) || currentConfig.model;
   const effEffort = (effort && VALID_EFFORTS.has(effort) ? effort : currentConfig.effort) || 'high';
   const effMode = (permissionMode && VALID_MODES.has(permissionMode) ? permissionMode : currentConfig.permissionMode) || 'auto';
@@ -568,10 +967,16 @@ function startRun({ prompt, title, cwd, resumeSessionId, model, effort, permissi
     saveConfig({ defaultCwd: cwd.trim() });
   }
 
+  const cleanAttachments = normalizeAttachments(attachments);
+  const rawPrompt = typeof prompt === 'string' ? prompt.trim() : '';
+  const displayPrompt =
+    rawPrompt || (cleanAttachments.length ? `查看附件：${cleanAttachments.map((a) => a.name).join('、')}` : '');
+  const effectivePrompt = buildEffectivePrompt(rawPrompt, cleanAttachments);
+
   const runId = `run_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`;
   const autoTitle =
     (title && title.trim()) ||
-    prompt
+    displayPrompt
       .replace(/^#+\s*/gm, '')
       .replace(/\s+/g, ' ')
       .trim()
@@ -582,7 +987,8 @@ function startRun({ prompt, title, cwd, resumeSessionId, model, effort, permissi
     id: runId,
     source,
     title: autoTitle,
-    prompt,
+    prompt: displayPrompt,
+    attachments: cleanAttachments,
     cwd: effCwd,
     model: effModel,
     effort: effEffort,
@@ -630,10 +1036,24 @@ function startRun({ prompt, title, cwd, resumeSessionId, model, effort, permissi
     args.push('--resume', resumeSessionId);
   }
 
+  // Grant Claude Code access to any attached upload directory or external path
+  const resolvedCwd = path.resolve(fs.existsSync(effCwd) ? effCwd : process.cwd());
+  const extraDirs = new Set();
+  for (const att of cleanAttachments) {
+    const dir = att.isDir ? att.path : path.dirname(att.path);
+    const normDir = path.resolve(dir);
+    if (normDir !== resolvedCwd && !normDir.startsWith(resolvedCwd + path.sep)) {
+      extraDirs.add(normDir);
+    }
+  }
+  for (const dir of extraDirs) {
+    args.push('--add-dir', dir);
+  }
+
   let child;
   try {
     child = spawn(cli.command, args, {
-      cwd: fs.existsSync(effCwd) ? effCwd : process.cwd(),
+      cwd: resolvedCwd,
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
       shell: cli.useShell,
@@ -655,7 +1075,7 @@ function startRun({ prompt, title, cwd, resumeSessionId, model, effort, permissi
 
   // Feed prompt via UTF-8 stdin cleanly
   try {
-    child.stdin.write(prompt, 'utf8');
+    child.stdin.write(effectivePrompt, 'utf8');
     child.stdin.end();
   } catch {
     // ignore
@@ -837,6 +1257,7 @@ function serializeFullRun(run) {
   return {
     ...summarizeRun(run),
     prompt: run.prompt,
+    attachments: run.attachments || [],
     resumeFrom: run.resumeFrom,
     isError: run.isError,
     error: run.error,
@@ -1049,8 +1470,23 @@ const TOOLS = [
         title: { type: 'string' },
         cwd: { type: 'string' },
         resumeSessionId: { type: 'string' },
+        attachments: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              id: { type: 'string' },
+              kind: { type: 'string' },
+              name: { type: 'string' },
+              relPath: { type: 'string' },
+              path: { type: 'string' },
+              isDir: { type: 'boolean' },
+              isImage: { type: 'boolean' },
+              size: { type: 'number' },
+            },
+          },
+        },
       },
-      required: ['prompt'],
     },
     _meta: APP_ONLY_META,
   },
@@ -1087,6 +1523,60 @@ const TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {},
+    },
+    _meta: APP_ONLY_META,
+  },
+  {
+    name: 'app_list_skills',
+    title: 'App List Skills',
+    description: 'Discover usable Claude Code skills and slash commands from project and user directories.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        cwd: { type: 'string' },
+      },
+    },
+    _meta: APP_ONLY_META,
+  },
+  {
+    name: 'app_list_workspace_files',
+    title: 'App List Workspace Files',
+    description: 'Search workspace files and directories for adding context.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        cwd: { type: 'string' },
+        query: { type: 'string' },
+        refresh: { type: 'boolean' },
+      },
+    },
+    _meta: APP_ONLY_META,
+  },
+  {
+    name: 'app_upload_file',
+    title: 'App Upload File',
+    description: 'Save a locally uploaded file or pasted image into the plugin uploads folder.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        name: { type: 'string' },
+        mimeType: { type: 'string' },
+        base64: { type: 'string' },
+      },
+      required: ['name', 'base64'],
+    },
+    _meta: APP_ONLY_META,
+  },
+  {
+    name: 'app_delete_upload',
+    title: 'App Delete Upload',
+    description: 'Remove an uploaded temporary file from the plugin uploads folder.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: { type: 'string' },
+      },
+      required: ['path'],
     },
     _meta: APP_ONLY_META,
   },
@@ -1143,6 +1633,7 @@ function buildUiPayload(selectedRunId) {
     revision: globalRevision,
     config: currentConfig,
     availableModels: discoveredSettings.availableModels,
+    skills: discoverSkills(currentConfig.defaultCwd),
     runs: listRunSummaries(),
     activeRun,
     latestRunId,
@@ -1277,26 +1768,37 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
   }
 
   if (name === 'app_save_config') {
+    const prevCwd = currentConfig.defaultCwd;
     const updated = saveConfig(args);
+    if (updated.defaultCwd !== prevCwd) {
+      workspaceIndexCache.clear();
+    }
     globalRevision += 1;
     return {
       content: [{ type: 'text', text: 'saved' }],
-      structuredContent: { config: updated, revision: globalRevision },
+      structuredContent: {
+        config: updated,
+        skills: discoverSkills(updated.defaultCwd),
+        revision: globalRevision,
+      },
     };
   }
 
   if (name === 'app_start_run') {
-    if (!args.prompt || typeof args.prompt !== 'string' || !args.prompt.trim()) {
+    const promptStr = typeof args.prompt === 'string' ? args.prompt.trim() : '';
+    const attachments = Array.isArray(args.attachments) ? args.attachments : [];
+    if (!promptStr && attachments.length === 0) {
       return {
         isError: true,
-        content: [{ type: 'text', text: '请输入任务内容' }],
+        content: [{ type: 'text', text: '请输入任务内容或添加附件' }],
       };
     }
     const run = startRun({
-      prompt: args.prompt.trim(),
+      prompt: promptStr,
       title: args.title,
       cwd: args.cwd,
       resumeSessionId: args.resumeSessionId,
+      attachments,
       source: 'user',
     });
     const payload = buildUiPayload(run.id);
@@ -1331,6 +1833,49 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
     return {
       content: [{ type: 'text', text: 'reloaded' }],
       structuredContent: payload,
+    };
+  }
+
+  if (name === 'app_list_skills') {
+    const skills = discoverSkills(args.cwd || currentConfig.defaultCwd);
+    return {
+      content: [{ type: 'text', text: 'ok' }],
+      structuredContent: { skills },
+    };
+  }
+
+  if (name === 'app_list_workspace_files') {
+    const res = searchWorkspaceFiles(args.cwd || currentConfig.defaultCwd, args.query || '', Boolean(args.refresh));
+    return {
+      content: [{ type: 'text', text: 'ok' }],
+      structuredContent: res,
+    };
+  }
+
+  if (name === 'app_upload_file') {
+    try {
+      const saved = saveUploadedFile({
+        name: args.name,
+        mimeType: args.mimeType,
+        base64: args.base64,
+      });
+      return {
+        content: [{ type: 'text', text: 'uploaded' }],
+        structuredContent: { file: saved },
+      };
+    } catch (err) {
+      return {
+        isError: true,
+        content: [{ type: 'text', text: err?.message || '上传失败' }],
+      };
+    }
+  }
+
+  if (name === 'app_delete_upload') {
+    deleteUploadedFile(args.path);
+    return {
+      content: [{ type: 'text', text: 'deleted' }],
+      structuredContent: { ok: true },
     };
   }
 

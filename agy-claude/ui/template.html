@@ -175,6 +175,53 @@
       background: var(--accent-soft);
     }
 
+    .btn-ghost.icon-only {
+      padding: 4px 6px;
+    }
+
+    /* Settings Drawer (below header, triggered by gear icon) */
+    .settings-drawer {
+      position: absolute;
+      top: 41px;
+      right: 8px;
+      left: 8px;
+      max-width: 420px;
+      margin-left: auto;
+      background: var(--bg-secondary);
+      border: 1px solid var(--border-primary);
+      border-radius: 10px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.42);
+      z-index: 45;
+      display: none;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .settings-drawer.open { display: flex; }
+
+    .settings-row {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+    }
+
+    .btn-save-inline {
+      background: var(--bg-tertiary);
+      color: var(--text-primary);
+      border: 1px solid var(--border-primary);
+      border-radius: 6px;
+      padding: 5px 10px;
+      font-size: 11.5px;
+      cursor: pointer;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .btn-save-inline:hover {
+      border-color: var(--accent-border);
+      color: var(--accent);
+    }
+
     /* History Drawer */
     .history-drawer {
       position: absolute;
@@ -409,6 +456,13 @@
 
     .prompt-body.expanded {
       max-height: none;
+    }
+
+    .prompt-attachments {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      margin-top: 6px;
     }
 
     .link-btn {
@@ -661,6 +715,78 @@
       box-shadow: 0 0 0 1px rgba(217, 119, 87, 0.25);
     }
 
+    .composer-box.drag-over {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 2px rgba(217, 119, 87, 0.35);
+    }
+
+    .composer-attachments {
+      display: none;
+      flex-wrap: wrap;
+      gap: 6px;
+      padding: 8px 10px 2px;
+      max-height: 92px;
+      overflow-y: auto;
+    }
+
+    .composer-attachments.has-items {
+      display: flex;
+    }
+
+    .att-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      max-width: 210px;
+      padding: 3px 7px;
+      border-radius: 7px;
+      background: var(--bg-tertiary);
+      border: 1px solid var(--border-primary);
+      color: var(--text-primary);
+      font-size: 11.5px;
+      line-height: 1.3;
+    }
+
+    .att-chip.upload {
+      border-color: rgba(217, 119, 87, 0.38);
+      background: rgba(217, 119, 87, 0.1);
+    }
+
+    .att-chip.context {
+      border-color: rgba(96, 165, 250, 0.32);
+      background: rgba(96, 165, 250, 0.1);
+    }
+
+    .att-thumb {
+      width: 16px;
+      height: 16px;
+      border-radius: 3px;
+      object-fit: cover;
+      flex-shrink: 0;
+    }
+
+    .att-name {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      min-width: 0;
+    }
+
+    .att-remove {
+      background: transparent;
+      border: none;
+      color: var(--text-tertiary);
+      cursor: pointer;
+      padding: 0 2px;
+      font-size: 13px;
+      line-height: 1;
+      flex-shrink: 0;
+    }
+
+    .att-remove:hover {
+      color: var(--danger);
+    }
+
     .resume-toggle {
       display: inline-flex;
       align-items: center;
@@ -687,8 +813,8 @@
 
     .composer-textarea {
       width: 100%;
-      min-height: 40px;
-      max-height: 120px;
+      min-height: 60px;
+      max-height: 140px;
       resize: none;
       border: none;
       outline: none;
@@ -895,13 +1021,126 @@
       cursor: pointer;
     }
 
-    .popover-item:hover {
+    .popover-item:hover,
+    .popover-item.active {
       background: var(--bg-tertiary);
     }
 
     .popover-item.selected {
       background: var(--bg-tertiary);
       outline: 1px solid var(--accent-border);
+    }
+
+    /* Compact VS Code style "+" action menu */
+    .popover.compact-menu {
+      left: 10px;
+      right: auto;
+      width: 196px;
+      padding: 5px;
+      border-radius: 10px;
+    }
+
+    .menu-action-item {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      width: 100%;
+      padding: 8px 10px;
+      border: none;
+      border-radius: 7px;
+      background: transparent;
+      color: var(--text-primary);
+      font-family: var(--font-sans);
+      font-size: 13px;
+      text-align: left;
+      cursor: pointer;
+      transition: background 0.12s;
+    }
+
+    .menu-action-item:hover {
+      background: var(--bg-tertiary);
+    }
+
+    .menu-action-icon {
+      color: var(--text-secondary);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .popover-search-wrap {
+      padding: 7px 8px 4px;
+      border-bottom: 1px solid var(--border-secondary);
+    }
+
+    .popover-search {
+      width: 100%;
+      background: var(--bg-primary);
+      border: 1px solid var(--border-primary);
+      border-radius: 6px;
+      color: var(--text-primary);
+      font-family: var(--font-sans);
+      font-size: 12px;
+      padding: 6px 8px;
+      outline: none;
+    }
+
+    .popover-search:focus {
+      border-color: var(--accent-border);
+    }
+
+    .popover-subpath {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      color: var(--text-tertiary);
+      padding: 4px 10px 2px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .popover-empty {
+      padding: 16px 12px;
+      text-align: center;
+      font-size: 12px;
+      color: var(--text-tertiary);
+    }
+
+    .skill-source-badge {
+      font-size: 10px;
+      padding: 1px 5px;
+      border-radius: 4px;
+      background: var(--bg-primary);
+      border: 1px solid var(--border-secondary);
+      color: var(--text-tertiary);
+      flex-shrink: 0;
+    }
+
+    .skill-source-badge.project {
+      color: var(--info);
+      border-color: rgba(96, 165, 250, 0.3);
+    }
+
+    .skill-source-badge.user {
+      color: var(--accent);
+      border-color: rgba(217, 119, 87, 0.35);
+    }
+
+    .ctx-path-line {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+    }
+
+    .ctx-dir-hint {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      color: var(--text-tertiary);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
     }
 
     .popover-item-title {
@@ -923,48 +1162,223 @@
       flex-shrink: 0;
     }
 
-    /* 5-dot Effort Selector (matching VS Code Claude UI!) */
+    /* Animated Effort Slider (inspired by agy-capsule Claude slider) */
     .effort-bar {
+      padding: 8px 10px 10px;
+      border-top: 1px solid var(--border-primary);
+      background: var(--bg-primary);
+      user-select: none;
+    }
+
+    .ces-ag-effort-row {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      padding: 7px 9px 9px;
+      border-radius: 9px;
+      transition: box-shadow 0.22s ease, background-color 0.22s ease;
+    }
+
+    .ces-ag-effort-row:hover {
+      background-color: rgba(128, 128, 145, 0.08);
+    }
+
+    .ces-ag-effort-row[data-ces-max='true'] {
+      box-shadow:
+        inset 0 0 0 1px rgba(var(--ces-accent-rgb, 224, 123, 83), 0.44),
+        0 0 14px -4px rgba(var(--ces-accent-rgb, 224, 123, 83), 0.44);
+      background-color: rgba(var(--ces-accent-rgb, 224, 123, 83), 0.07);
+    }
+
+    .ces-ag-effort-head {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      padding: 10px 12px;
-      border-top: 1px solid var(--border-primary);
-      background: var(--bg-primary);
+      gap: 8px;
+      font-size: 12px;
+      line-height: 16px;
     }
 
-    .effort-dots {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      background: var(--bg-secondary);
-      border: 1px solid var(--border-primary);
-      padding: 4px 8px;
+    .ces-ag-effort-title {
+      font-weight: 500;
+      color: var(--text-primary);
+      opacity: 0.92;
+      white-space: nowrap;
+    }
+
+    .ces-ag-effort-value {
+      position: relative;
+      z-index: 1;
+      display: inline-block;
+      font-size: 12px;
+      font-weight: 600;
+      white-space: nowrap;
+      transition: color 0.16s ease;
+    }
+
+    .ces-ag-effort-value::after {
+      content: '';
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: 52px;
+      height: 26px;
       border-radius: 999px;
+      transform: translate(-50%, -50%) scale(0.6);
+      background: radial-gradient(
+        ellipse at center,
+        var(--ces-glow-color, rgba(224, 123, 83, 0.85)) 0%,
+        var(--ces-glow-color, rgba(224, 123, 83, 0.45)) 45%,
+        rgba(224, 123, 83, 0) 75%
+      );
+      filter: blur(8px);
+      pointer-events: none;
+      opacity: 0;
+      z-index: -1;
     }
 
-    .effort-dot {
-      width: 14px;
-      height: 14px;
-      border-radius: 50%;
-      border: none;
-      background: var(--text-tertiary);
-      opacity: 0.4;
+    @keyframes ces-claude-rise {
+      0% { transform: translateY(80%) scale(0.96); opacity: 0; }
+      55% { opacity: 1; }
+      80% { transform: translateY(-6%) scale(1.02); }
+      100% { transform: translateY(0) scale(1); opacity: 1; }
+    }
+
+    @keyframes ces-glow-flash {
+      0% { opacity: 0.95; transform: translate(-50%, -50%) scale(0.65); filter: blur(6px); }
+      25% { opacity: 1; transform: translate(-50%, -50%) scale(1.15); filter: blur(8px); }
+      100% { opacity: 0; transform: translate(-50%, -50%) scale(1.5); filter: blur(14px); }
+    }
+
+    @keyframes ces-text-bloom {
+      0% { text-shadow: 0 0 8px var(--ces-glow-color, #e07b53); }
+      30% { text-shadow: 0 0 14px var(--ces-glow-color, #e07b53), 0 0 3px #ffffff; }
+      100% { text-shadow: none; }
+    }
+
+    .ces-ag-effort-value.ces-text-rise {
+      animation: ces-claude-rise 0.22s cubic-bezier(0.2, 0.85, 0.25, 1) forwards;
+    }
+
+    .ces-ag-effort-value.is-glowing {
+      animation: ces-text-bloom 0.34s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    }
+
+    .ces-ag-effort-value.ces-text-rise.is-glowing {
+      animation:
+        ces-claude-rise 0.22s cubic-bezier(0.2, 0.85, 0.25, 1) forwards,
+        ces-text-bloom 0.34s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    }
+
+    .ces-ag-effort-value.is-glowing::after {
+      animation: ces-glow-flash 0.34s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    }
+
+    .ces-inline {
+      width: 100%;
+    }
+
+    .ces-root {
+      position: relative;
+      width: 100%;
+      outline: none;
+    }
+
+    .ces-root:focus-visible .ces-track {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    .ces-track {
+      position: relative;
+      width: 100%;
+      height: 28px;
+      border-radius: 9px;
+      background: rgba(128, 128, 145, 0.16);
+      box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.22), inset 0 0 0 1px rgba(255, 255, 255, 0.08);
       cursor: pointer;
-      padding: 0;
-      transition: transform 0.12s, opacity 0.12s, background 0.12s;
+      touch-action: none;
+      transition: box-shadow 0.22s ease;
     }
 
-    .effort-dot:hover {
-      opacity: 0.85;
+    .ces-root[data-energy='1'] .ces-track {
+      box-shadow:
+        0 0 calc(var(--ces-energy, 0.5) * 14px) rgba(var(--ces-accent-rgb, 224, 123, 83), 0.42),
+        inset 0 1px 2px rgba(0, 0, 0, 0.22);
+    }
+
+    .ces-fill {
+      position: absolute;
+      top: 0;
+      left: 0;
+      bottom: 0;
+      width: var(--ces-fill, 14px);
+      border-radius: 9px 0 0 9px;
+      pointer-events: none;
+      will-change: width;
+    }
+
+    .ces-claude-canvas {
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: var(--ces-fill, 0px);
+      height: 100%;
+      border-radius: 9px 0 0 9px;
+      display: none;
+      pointer-events: none;
+    }
+
+    .ces-ticks {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+    }
+
+    .ces-tick {
+      position: absolute;
+      top: 50%;
+      width: 3px;
+      height: 3px;
+      margin: -1.5px 0 0 -1.5px;
+      border-radius: 50%;
+      background: rgba(255, 255, 255, 0.28);
+      transition: background-color 0.14s ease, transform 0.14s ease;
+    }
+
+    .ces-tick.is-on {
+      background: rgba(255, 255, 255, 0.72);
       transform: scale(1.15);
     }
 
-    .effort-dot.active {
-      background: var(--text-primary);
-      opacity: 1;
-      transform: scale(1.2);
-      box-shadow: 0 0 0 2px var(--accent);
+    .ces-knob {
+      position: absolute;
+      top: 50%;
+      left: var(--ces-fill, 14px);
+      width: 24px;
+      height: 30px;
+      margin: -15px 0 0 -12px;
+      border-radius: 7px;
+      background: #ffffff;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4), 0 0 0 0.5px rgba(0, 0, 0, 0.12);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      pointer-events: none;
+      will-change: left, transform;
+      transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.14s ease;
+    }
+
+    .ces-knob.is-dragging {
+      transform: scale(1.06, 0.96);
+      box-shadow: 0 3px 10px rgba(0, 0, 0, 0.48), 0 0 0 1px rgba(var(--ces-accent-rgb, 224, 123, 83), 0.35);
+    }
+
+    .ces-knob-notch {
+      width: 2px;
+      height: 10px;
+      border-radius: 999px;
+      background: rgba(0, 0, 0, 0.28);
     }
 
     .toast {
@@ -995,11 +1409,33 @@
       </div>
       <div class="header-actions">
         <button id="btnHistory" class="btn-ghost" title="历史任务" aria-label="历史任务"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg><span id="runCount">0</span></button>
+        <button id="btnSettings" class="btn-ghost icon-only" title="工作目录与会话设置" aria-label="工作目录与会话设置"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
         <button id="btnNew" class="btn-ghost" title="新建独立会话">+ 新对话</button>
       </div>
     </div>
 
     <div id="historyDrawer" class="history-drawer"></div>
+
+    <!-- Settings Drawer (Header gear icon) -->
+    <div id="settingsDrawer" class="settings-drawer">
+      <div class="popover-header">
+        <span>工作目录与会话设置</span>
+      </div>
+      <div class="extra-section">
+        <div>
+          <div class="extra-label" style="margin-bottom:4px;">默认工作目录（按 Enter 或点击保存）</div>
+          <div class="settings-row">
+            <input id="cwdInput" class="cwd-input" placeholder="输入工作目录绝对路径..." />
+            <button id="btnSaveCwd" class="btn-save-inline">保存</button>
+          </div>
+        </div>
+        <label id="resumeWrap" class="resume-toggle" style="display:none;">
+          <input id="chkResume" type="checkbox" checked />
+          <span id="resumeLabel">续聊当前会话</span>
+        </label>
+      </div>
+    </div>
+
     <div id="toast" class="toast"></div>
 
     <div id="runStrip" class="run-strip" style="display:none;">
@@ -1028,11 +1464,13 @@
         </div>
         <div id="modelList" class="popover-list"></div>
         <div class="effort-bar">
-          <div>
-            <span style="font-weight:500;">思考强度</span>
-            <span id="effortLabelText" style="color:var(--text-secondary);margin-left:4px;">(极高)</span>
+          <div id="effortRow" class="ces-ag-effort-row">
+            <div class="ces-ag-effort-head">
+              <span class="ces-ag-effort-title">思考强度</span>
+              <span id="effortLabelText" class="ces-ag-effort-value">极高</span>
+            </div>
+            <div id="effortSliderWrap" class="ces-inline"></div>
           </div>
-          <div id="effortDots" class="effort-dots"></div>
         </div>
       </div>
 
@@ -1044,48 +1482,54 @@
         <div id="modeList" class="popover-list"></div>
       </div>
 
-      <!-- Extra Settings (+ button) Popover -->
-      <div id="extraPopover" class="popover">
-        <div class="popover-header">
-          <span>工作目录与会话设置</span>
-        </div>
-        <div class="extra-section">
-          <div>
-            <div class="extra-label" style="margin-bottom:4px;">默认工作目录（按 Enter 保存）</div>
-            <input id="cwdInput" class="cwd-input" placeholder="输入工作目录绝对路径..." />
-          </div>
-          <label id="resumeWrap" class="resume-toggle" style="display:none;">
-            <input id="chkResume" type="checkbox" checked />
-            <span id="resumeLabel">续聊当前会话</span>
-          </label>
-        </div>
+      <!-- Plus Menu (+ button: Upload / Add Context) -->
+      <div id="extraPopover" class="popover compact-menu">
+        <button id="btnUploadFile" class="menu-action-item" type="button">
+          <span class="menu-action-icon">
+            <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 10.5V2.8"/><polyline points="4.8 5.8 8 2.6 11.2 5.8"/><path d="M2.5 10.5v2a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-2"/></svg>
+          </span>
+          <span>从电脑上传</span>
+        </button>
+        <button id="btnAddContext" class="menu-action-item" type="button">
+          <span class="menu-action-icon">
+            <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2.2h5.2L12.5 5.5v8.3a.8.8 0 0 1-.8.8H4a.8.8 0 0 1-.8-.8V3a.8.8 0 0 1 .8-.8z"/><polyline points="9 2.2 9 5.6 12.5 5.6"/><line x1="5.5" y1="8.3" x2="10.5" y2="8.3"/><line x1="5.5" y1="10.8" x2="9.2" y2="10.8"/></svg>
+          </span>
+          <span>添加上下文</span>
+        </button>
       </div>
 
-      <!-- Slash Quick Commands ( / button ) Popover -->
+      <!-- Workspace Context Picker Popover -->
+      <div id="contextPopover" class="popover">
+        <div class="popover-header">
+          <span>添加上下文</span>
+          <button id="btnReloadContext" class="link-btn" title="重新扫描工作区文件">↻ 刷新</button>
+        </div>
+        <div class="popover-search-wrap">
+          <input id="contextSearchInput" class="popover-search" placeholder="搜索工作区文件或目录..." autocomplete="off" />
+        </div>
+        <div id="contextCwdHint" class="popover-subpath"></div>
+        <div id="contextList" class="popover-list"></div>
+      </div>
+
+      <!-- Slash Skills Popover ( / button & typing / ) -->
       <div id="slashPopover" class="popover">
         <div class="popover-header">
-          <span>快捷操作</span>
+          <span id="slashHeaderTitle">可用 Skill</span>
+          <button id="btnReloadSkills" class="link-btn" title="重新扫描本地与项目 Skill">↻ 刷新</button>
         </div>
-        <div id="slashList" class="popover-list">
-          <div class="popover-item" data-quick-cmd="请检查当前工作区的 git status 和 git diff，简要总结改动与潜在问题。">
-            <div><div class="popover-item-title">/diff · 检查改动</div><div class="popover-item-desc">让 Claude 查看当前仓库改动并总结</div></div>
-          </div>
-          <div class="popover-item" data-quick-cmd="请运行项目测试或校验脚本，如发现错误请定位并修复。">
-            <div><div class="popover-item-title">/test · 运行校验并修复</div><div class="popover-item-desc">执行测试/构建检查并自动排错</div></div>
-          </div>
-          <div class="popover-item" data-quick-action="new">
-            <div><div class="popover-item-title">/clear · 新建独立会话</div><div class="popover-item-desc">清空当前选中上下文，开始新任务</div></div>
-          </div>
-        </div>
+        <div id="slashList" class="popover-list"></div>
       </div>
 
-      <div class="composer-box">
-        <textarea id="promptInput" class="composer-textarea" rows="1" placeholder="向 Claude 发送指令，Enter 发送 / Shift+Enter 换行"></textarea>
+      <input id="fileUploadInput" type="file" multiple style="display:none;" />
+
+      <div id="composerBox" class="composer-box">
+        <div id="composerAttachments" class="composer-attachments"></div>
+        <textarea id="promptInput" class="composer-textarea" rows="2" placeholder="向 Claude 发送指令，输入 / 调用 Skill，Enter 发送 / Shift+Enter 换行"></textarea>
         <div class="composer-controls">
-          <button id="btnExtra" class="toolbar-icon-btn" title="工作目录与续聊设置" aria-label="工作目录与续聊设置">
+          <button id="btnExtra" class="toolbar-icon-btn" title="上传文件或添加上下文" aria-label="上传文件或添加上下文">
             <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><line x1="8" y1="3" x2="8" y2="13"/><line x1="3" y1="8" x2="13" y2="8"/></svg>
           </button>
-          <button id="btnSlash" class="toolbar-icon-btn" title="快捷指令" aria-label="快捷指令">
+          <button id="btnSlash" class="toolbar-icon-btn" title="可用 Skill 与斜杠命令" aria-label="可用 Skill">
             <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="2.2" y="2.2" width="11.6" height="11.6" rx="2.2"/><line x1="9.6" y1="4.8" x2="6.4" y2="11.2"/></svg>
           </button>
           <button id="btnModelPicker" class="picker-trigger" title="切换模型与思考强度">

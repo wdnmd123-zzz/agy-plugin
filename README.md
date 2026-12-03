@@ -1,60 +1,52 @@
-# agy-pulse
+# agy-plugin
 
-轻量级 Antigravity 插件，带右侧边栏控制面板（Sidecar UI），用于在长工具链任务中防止深思考模型长时间静默不汇报进展。
+自研的 **Antigravity (AGY)** 插件合集，按独立子目录组织，可按需单独安装或整库克隆。
 
-- **零外部依赖**：纯 Node.js 标准库实现（无需 `npm install`，无需 Python），跨平台兼容 Windows / macOS / Linux。
-- **右侧边栏一键开关**：默认关闭，关闭后零注入；开启后下一回合立即生效，无需修改全局 `GEMINI.md` 或 `hooks.json`。
-- **Prompt Cache 友好**：只在末尾追加约 30 tokens 的短轻推提示，不破坏历史缓存前缀。
-- **可视化阈值与主题**：内置三档预设（标准 `5轮/60s`、宽松 `8轮/120s`、极简 `12轮/180s`），支持自定义轮次、秒数、单段上限、文案以及 **自动 / 深色 / 浅色** 主题切换。
-- **实时静默监测**：展示当前会话连续静默轮次、静默时长、本会话及全机累计轻推次数。
+## 插件列表
+
+| 插件目录 | 名称 | 说明 | 依赖 |
+| :--- | :--- | :--- | :--- |
+| [`agy-claude/`](./agy-claude) | **agy-claude** | Antigravity 规划验收 + 本机 Claude Code 执行协作插件：内置类 VS Code 侧边栏 UI（模型/5 档思考强度/权限模式选择、实时思考与工具调用流、停止与续聊）+ `useClaude` 编排 Skill。 | Node.js 20+、`claude` CLI、`npm install` |
+| [`agy-pulse/`](./agy-pulse) | **agy-pulse** | 防静默进度提醒插件：带右侧边栏控制面板（Sidecar UI），一键开关、阈值调节、主题切换与静默状态监测，防止深思考模型在长工具链中长时间静默。 | 零外部依赖（Node.js 标准库） |
 
 ---
 
-## 安装
+## 快速安装
 
-直接克隆到 Antigravity 全局插件目录即可自动发现（支持 Antigravity 2.0 / CLI / IDE）：
+先将本仓库克隆到本地任意目录，再将需要的插件子目录复制到 Antigravity 全局插件目录 `~/.gemini/config/plugins/`：
 
 ### Windows (PowerShell)
+
 ```powershell
-git clone https://github.com/wdnmd123-zzz/agy-pulse.git "$env:USERPROFILE\.gemini\config\plugins\agy-pulse"
+# 1. 克隆仓库
+git clone https://github.com/wdnmd123-zzz/agy-plugin.git
+
+# 2. 按需安装 agy-claude
+Copy-Item -Recurse -Force ".\agy-plugin\agy-claude" "$env:USERPROFILE\.gemini\config\plugins\agy-claude"
+Set-Location "$env:USERPROFILE\.gemini\config\plugins\agy-claude"
+npm install --omit=dev
+
+# 3. 按需安装 agy-pulse（零依赖，复制即生效）
+Copy-Item -Recurse -Force ".\agy-plugin\agy-pulse" "$env:USERPROFILE\.gemini\config\plugins\agy-pulse"
 ```
 
 ### macOS / Linux
+
 ```bash
-git clone https://github.com/wdnmd123-zzz/agy-pulse.git ~/.gemini/config/plugins/agy-pulse
+# 1. 克隆仓库
+git clone https://github.com/wdnmd123-zzz/agy-plugin.git
+
+# 2. 按需安装 agy-claude
+cp -R ./agy-plugin/agy-claude ~/.gemini/config/plugins/agy-claude
+cd ~/.gemini/config/plugins/agy-claude && npm install --omit=dev
+
+# 3. 按需安装 agy-pulse
+cp -R ./agy-plugin/agy-pulse ~/.gemini/config/plugins/agy-pulse
 ```
 
-### 或使用 Antigravity CLI
-```bash
-agy plugin install https://github.com/wdnmd123-zzz/agy-pulse.git
-```
-
-安装完成后，在 Antigravity 右侧边栏插件列表打开 **`agy-pulse`** 即可使用（初始默认关闭，按需点击开关启用）。
-
----
-
-## 更新与卸载
-
-- **更新**（Sidecar 会自动检测文件变化并热重载）：
-  - Windows PowerShell: `git -C "$env:USERPROFILE\.gemini\config\plugins\agy-pulse" pull`
-  - macOS / Linux: `git -C ~/.gemini/config/plugins/agy-pulse pull`
-- **卸载**：在 Antigravity 的 Customizations 页面卸载，或直接删除 `~/.gemini/config/plugins/agy-pulse` 目录。
-
----
-
-## 配置与环境变量
-
-- 侧边栏设置持久化保存在 `~/.gemini/config/agy-pulse/settings.json`（更新或重装插件不会丢失配置）。
-- 同样支持通过环境变量临时覆盖阈值：
-  - `AGY_SILENT_NUDGE_TURNS`（连续静默轮次，默认 `8`）
-  - `AGY_SILENT_NUDGE_SECONDS`（静默等待秒数，默认 `120`）
-  - `AGY_SILENT_NUDGE_MAX`（单段静默最多轻推次数，默认 `1`）
-
----
-
-## 致谢
-
-核心防静默轻推思路参考自 [AGY Harness Hook Tricks - anti-silence-nudge](https://agy-harness-hook-tricks.pages.dev/anti-silence-nudge)。
+安装完成后无需重启 Antigravity，新插件会自动被发现；详情见各子目录 README：
+- [agy-claude 使用说明](./agy-claude/README.md)
+- [agy-pulse 使用说明](./agy-pulse/README.md)
 
 ## License
 

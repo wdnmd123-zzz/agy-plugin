@@ -4,6 +4,6 @@
   "description": "在右侧边栏一键控制深思考模型的进度播报提醒（默认关闭，支持实时开关、阈值调节、深浅色主题与静默状态监测）。",
   "version": "1.1.0",
   "logo": "assets/logo.svg",
-  "homepage": "https://github.com/wdnmd123-zzz/agy-pulse",
-  "repository": "https://github.com/wdnmd123-zzz/agy-pulse.git"
+  "homepage": "https://github.com/wdnmd123-zzz/agy-plugin",
+  "repository": "https://github.com/wdnmd123-zzz/agy-plugin.git"
 }

@@ -1,0 +1,19 @@
+{
+  "silent-turn-nudge": {
+    "enabled": true,
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "node hooks/silent_turn_nudge.mjs",
+        "timeout": 5
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "node hooks/silent_turn_nudge.mjs",
+        "timeout": 5
+      }
+    ]
+  }
+}

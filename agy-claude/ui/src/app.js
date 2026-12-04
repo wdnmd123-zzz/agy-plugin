@@ -59,6 +59,8 @@ const state = {
   isNewDraft: false,
   historyOpen: false,
   settingsOpen: false,
+  filesExpanded: false,
+  filesExpandedRunId: null,
   pickingCwd: false,
   pluginStatus: null,
   pluginBusy: false,
@@ -761,23 +763,57 @@ function renderRunStrip() {
   els.runTurnsChip.textContent = `${run.numTurns || 0} 轮`;
 
   const files = run.modifiedFiles || [];
-  const filesSig = files.join('|');
+  if (state.filesExpandedRunId !== run.id) {
+    state.filesExpandedRunId = run.id;
+    state.filesExpanded = false;
+  }
+  const expanded = state.filesExpanded && files.length > 2;
+  const filesSig = `${run.id}|${expanded ? 1 : 0}|${files.join('|')}`;
   if (els.runFilesRow.dataset.sig !== filesSig) {
     els.runFilesRow.dataset.sig = filesSig;
     if (files.length) {
       els.runFilesRow.style.display = 'flex';
-      els.runFilesRow.innerHTML = `
-        <span style="color:var(--text-tertiary);">改动文件:</span>
-        ${files
-          .map(
-            (fp) =>
-              `<span class="chip clickable file-chip" data-open-file="${escapeHtml(fp)}" title="${escapeHtml(fp)}">📄 ${escapeHtml(baseName(fp))}</span>`
-          )
-          .join('')}
-      `;
+      const renderChip = (fp) =>
+        `<span class="chip clickable file-chip" data-open-file="${escapeHtml(fp)}" title="${escapeHtml(fp)}">📄 ${escapeHtml(baseName(fp))}</span>`;
+      const hasOverflow = files.length > 2;
+      if (expanded) {
+        els.runFilesRow.innerHTML = `
+          <div class="run-files-head">
+            <span class="run-files-label">改动文件 (${files.length})</span>
+            <button type="button" class="run-files-toggle" id="btnToggleRunFiles">收起 ▴</button>
+          </div>
+          <div class="run-files-expanded">
+            ${files.map(renderChip).join('')}
+          </div>
+        `;
+      } else {
+        const previewFiles = hasOverflow ? files.slice(0, 2) : files;
+        const hiddenCount = files.length - previewFiles.length;
+        els.runFilesRow.innerHTML = `
+          <div class="run-files-head">
+            <span class="run-files-label">改动文件${files.length > 1 ? ` (${files.length})` : ''}:</span>
+            <div class="run-files-preview">
+              ${previewFiles.map(renderChip).join('')}
+            </div>
+            ${
+              hasOverflow
+                ? `<button type="button" class="run-files-toggle" id="btnToggleRunFiles">+${hiddenCount} 展开 ▾</button>`
+                : ''
+            }
+          </div>
+        `;
+      }
       els.runFilesRow.querySelectorAll('[data-open-file]').forEach((chip) => {
         chip.addEventListener('click', () => openWorkspaceFile(chip.getAttribute('data-open-file')));
       });
+      const toggleBtn = els.runFilesRow.querySelector('#btnToggleRunFiles');
+      if (toggleBtn) {
+        toggleBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          state.filesExpanded = !state.filesExpanded;
+          renderRunStrip();
+        });
+      }
     } else {
       els.runFilesRow.style.display = 'none';
       els.runFilesRow.innerHTML = '';

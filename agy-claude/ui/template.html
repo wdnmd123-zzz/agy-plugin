@@ -437,6 +437,75 @@
       color: var(--info);
       border-color: rgba(96, 165, 250, 0.25);
       background: rgba(96, 165, 250, 0.08);
+      max-width: 170px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .run-files-row {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      font-size: 11px;
+      color: var(--text-secondary);
+      min-width: 0;
+    }
+
+    .run-files-head {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+      flex-wrap: nowrap;
+    }
+
+    .run-files-label {
+      color: var(--text-tertiary);
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .run-files-preview {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      min-width: 0;
+      flex: 1 1 auto;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+
+    .run-files-preview::-webkit-scrollbar {
+      display: none;
+    }
+
+    .run-files-toggle {
+      margin-left: auto;
+      background: var(--bg-secondary);
+      border: 1px solid var(--border-secondary);
+      border-radius: 5px;
+      color: var(--text-secondary);
+      font-size: 10.5px;
+      padding: 2px 7px;
+      cursor: pointer;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .run-files-toggle:hover {
+      border-color: var(--accent-border);
+      color: var(--accent);
+    }
+
+    .run-files-expanded {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      max-height: 140px;
+      overflow-y: auto;
+      padding: 4px 2px 2px 0;
     }
 
     /* Main Timeline */
@@ -1526,7 +1595,7 @@
         <span id="runTurnsChip" class="chip" style="flex-shrink:0;white-space:nowrap;">0 轮</span>
         <span id="liveStatusPill" class="status-pill"><span class="pulse-dot"></span><span id="liveStatusText">连接中...</span></span>
       </div>
-      <div id="runFilesRow" class="run-strip-row" style="display:none;"></div>
+      <div id="runFilesRow" class="run-files-row" style="display:none;"></div>
     </div>
 
     <div id="timeline" class="timeline">

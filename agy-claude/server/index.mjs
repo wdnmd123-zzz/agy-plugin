@@ -270,6 +270,135 @@ function resolveConfigForConversation(convId) {
 }
 
 // ---------------------------------------------------------------------------
+// Native OS folder picker (Windows IFileDialog / macOS osascript / Linux zenity)
+// ---------------------------------------------------------------------------
+
+let activeDirPickPromise = null;
+
+function runPickerCommand(command, args, envExtra = {}) {
+  return new Promise((resolve, reject) => {
+    let stdout = '';
+    let stderr = '';
+    let settled = false;
+    let child;
+    try {
+      child = spawn(command, args, {
+        stdio: ['ignore', 'pipe', 'pipe'],
+        windowsHide: true,
+        env: { ...process.env, ...envExtra },
+      });
+    } catch (err) {
+      reject(err);
+      return;
+    }
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      try {
+        child.kill();
+      } catch {
+        // ignore
+      }
+      reject(new Error('选择文件夹超时'));
+    }, 300_000);
+    child.stdout.on('data', (d) => {
+      stdout += d.toString('utf8');
+    });
+    child.stderr.on('data', (d) => {
+      stderr += d.toString('utf8');
+    });
+    child.on('error', (err) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject(err);
+    });
+    child.on('close', (code) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve({ code, stdout, stderr });
+    });
+  });
+}
+
+async function pickDirectoryNative(initialDir) {
+  if (activeDirPickPromise) {
+    return activeDirPickPromise;
+  }
+  const safeInitial = normalizeValidDir(initialDir) || '';
+  const job = (async () => {
+    if (process.platform === 'win32') {
+      const scriptPath = path.join(PLUGIN_ROOT, 'scripts', 'pick-folder.ps1');
+      if (!fs.existsSync(scriptPath)) {
+        throw new Error('缺少目录选择脚本: scripts/pick-folder.ps1');
+      }
+      const { code, stdout, stderr } = await runPickerCommand(
+        'powershell.exe',
+        ['-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', scriptPath],
+        {
+          AGY_PICK_INITIAL_DIR: safeInitial,
+          AGY_PICK_TITLE: '选择工作目录',
+        }
+      );
+      if (code !== 0) {
+        throw new Error((stderr || stdout || `exit ${code}`).trim());
+      }
+      const line = stdout
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter(Boolean)
+        .pop();
+      if (!line) return { canceled: true, path: '' };
+      const parsed = JSON.parse(line);
+      if (parsed.canceled || !parsed.path) return { canceled: true, path: '' };
+      return { canceled: false, path: path.resolve(String(parsed.path)) };
+    }
+
+    if (process.platform === 'darwin') {
+      const esc = (s) => s.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+      const script = safeInitial
+        ? `POSIX path of (choose folder with prompt "选择工作目录" default location POSIX file "${esc(safeInitial)}")`
+        : 'POSIX path of (choose folder with prompt "选择工作目录")';
+      const { code, stdout, stderr } = await runPickerCommand('osascript', ['-e', script]);
+      if (code !== 0) {
+        if (/User canceled|-128/i.test(stderr)) return { canceled: true, path: '' };
+        throw new Error((stderr || `osascript exit ${code}`).trim());
+      }
+      const picked = stdout.trim().replace(/\/+$/, '') || '/';
+      return { canceled: false, path: picked };
+    }
+
+    // Linux: try zenity, then kdialog
+    const linuxAttempts = [
+      ['zenity', ['--file-selection', '--directory', '--title=选择工作目录', ...(safeInitial ? [`--filename=${safeInitial}/`] : [])]],
+      ['kdialog', ['--getexistingdirectory', safeInitial || os.homedir(), '--title', '选择工作目录']],
+    ];
+    let lastErr = null;
+    for (const [cmd, args] of linuxAttempts) {
+      try {
+        const { code, stdout, stderr } = await runPickerCommand(cmd, args);
+        if (code === 0 && stdout.trim()) {
+          return { canceled: false, path: path.resolve(stdout.trim()) };
+        }
+        if (code === 1) {
+          return { canceled: true, path: '' };
+        }
+        lastErr = new Error((stderr || `${cmd} exit ${code}`).trim());
+      } catch (err) {
+        lastErr = err;
+      }
+    }
+    throw lastErr || new Error('当前系统未找到 zenity 或 kdialog 文件夹选择工具');
+  })().finally(() => {
+    activeDirPickPromise = null;
+  });
+
+  activeDirPickPromise = job;
+  return job;
+}
+
+// ---------------------------------------------------------------------------
 // Skills discovery, workspace context indexing & local file uploads
 // ---------------------------------------------------------------------------
 
@@ -1828,6 +1957,18 @@ const TOOLS = [
     _meta: APP_ONLY_META,
   },
   {
+    name: 'app_pick_directory',
+    title: 'App Pick Directory',
+    description: 'Open native OS folder picker dialog and save the chosen working directory.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        initialDir: { type: 'string' },
+      },
+    },
+    _meta: APP_ONLY_META,
+  },
+  {
     name: 'app_start_run',
     title: 'App Start Run',
     description: 'Start or resume a Claude Code run directly from the UI panel.',
@@ -2182,6 +2323,41 @@ server.setRequestHandler(CallToolRequestSchema, async (req, extra) => {
         revision: globalRevision,
       },
     };
+  }
+
+  if (name === 'app_pick_directory') {
+    const baseCwd = args.initialDir || resolveConfigForConversation(convId).effectiveCwd;
+    try {
+      const picked = await pickDirectoryNative(baseCwd);
+      if (picked.canceled || !picked.path) {
+        return {
+          content: [{ type: 'text', text: 'canceled' }],
+          structuredContent: { canceled: true },
+        };
+      }
+      const prevEffective = resolveConfigForConversation(convId).effectiveCwd;
+      saveConfig({ defaultCwd: picked.path, followConversationCwd: false });
+      const resolvedConfig = resolveConfigForConversation(convId);
+      if (resolvedConfig.effectiveCwd !== prevEffective) {
+        workspaceIndexCache.clear();
+      }
+      globalRevision += 1;
+      return {
+        content: [{ type: 'text', text: picked.path }],
+        structuredContent: {
+          canceled: false,
+          path: picked.path,
+          config: resolvedConfig,
+          skills: discoverSkills(resolvedConfig.effectiveCwd),
+          revision: globalRevision,
+        },
+      };
+    } catch (err) {
+      return {
+        isError: true,
+        content: [{ type: 'text', text: `打开文件夹选择器失败: ${err?.message || err}` }],
+      };
+    }
   }
 
   if (name === 'app_start_run') {

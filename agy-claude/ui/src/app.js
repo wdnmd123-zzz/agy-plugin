@@ -59,6 +59,7 @@ const state = {
   isNewDraft: false,
   historyOpen: false,
   settingsOpen: false,
+  pickingCwd: false,
   pluginStatus: null,
   pluginBusy: false,
   pluginConfirmUntil: 0,
@@ -92,7 +93,7 @@ const els = {
   btnNew: document.getElementById('btnNew'),
   historyDrawer: document.getElementById('historyDrawer'),
   settingsDrawer: document.getElementById('settingsDrawer'),
-  btnSaveCwd: document.getElementById('btnSaveCwd'),
+  btnPickCwd: document.getElementById('btnPickCwd'),
   chkFollowCwd: document.getElementById('chkFollowCwd'),
   cwdStatusHint: document.getElementById('cwdStatusHint'),
   pluginStatusLine: document.getElementById('pluginStatusLine'),
@@ -243,8 +244,8 @@ async function openWorkspaceFile(filePath) {
   }
 }
 
-async function callServer(name, args = {}) {
-  const res = await app.callServerTool({ name, arguments: args });
+async function callServer(name, args = {}, options = undefined) {
+  const res = await app.callServerTool({ name, arguments: args }, options);
   if (res?.isError) {
     const errText = res?.content?.[0]?.text || `工具 ${name} 调用失败`;
     throw new Error(errText);
@@ -373,18 +374,19 @@ function renderCwdSettings() {
     els.cwdInput.value = getEffectiveCwd();
   }
   if (!follow) {
-    els.cwdStatusHint.textContent = '已锁定为手动指定的固定目录（按 Enter 或点保存修改）';
+    els.cwdStatusHint.textContent = '已固定目录（点右侧图标浏览文件夹，或修改后回车自动生效）';
     els.cwdStatusHint.classList.remove('following');
   } else if (cfg.cwdSource === 'conversation') {
-    els.cwdStatusHint.textContent = '已跟随当前 Antigravity 对话目录（手动保存可改为固定目录）';
+    els.cwdStatusHint.textContent = '已跟随当前 Antigravity 对话目录（点右侧图标可改选指定文件夹）';
     els.cwdStatusHint.classList.add('following');
   } else if (cfg.cwdSource === 'latest-conversation') {
     els.cwdStatusHint.textContent = '已跟随最近活跃对话目录（全局面板视图）';
     els.cwdStatusHint.classList.add('following');
   } else {
-    els.cwdStatusHint.textContent = '暂未捕获当前对话目录（发消息后自动同步，当前使用兜底目录）';
+    els.cwdStatusHint.textContent = '暂未捕获当前对话目录（发消息后自动同步，或点右侧图标选择）';
     els.cwdStatusHint.classList.remove('following');
   }
+  els.btnPickCwd.disabled = state.pickingCwd;
 }
 
 function renderSettingsDrawer() {
@@ -1632,7 +1634,6 @@ els.btnSettings.addEventListener('click', (e) => {
   renderSettingsDrawer();
   if (state.settingsOpen) {
     els.cwdInput.value = getEffectiveCwd();
-    els.cwdInput.focus();
     loadPluginStatus();
   }
 });
@@ -1650,19 +1651,68 @@ els.chkFollowCwd.addEventListener('change', async (e) => {
   }
 });
 
-async function saveCwdSetting() {
+async function saveCwdSetting({ closeAfter = false } = {}) {
   const val = els.cwdInput.value.trim();
-  if (val) {
-    await updateConfig({ defaultCwd: val, followConversationCwd: false });
-    showToast('已固定工作目录（可随时重新勾选自动跟随）');
+  if (!val || val === getEffectiveCwd()) {
+    if (closeAfter) {
+      state.settingsOpen = false;
+      renderSettingsDrawer();
+    }
+    return;
   }
-  state.settingsOpen = false;
-  renderSettingsDrawer();
+  await updateConfig({ defaultCwd: val, followConversationCwd: false });
+  renderCwdSettings();
+  showToast('已固定工作目录（可随时重新勾选自动跟随）');
+  if (closeAfter) {
+    state.settingsOpen = false;
+    renderSettingsDrawer();
+  }
 }
 
-els.btnSaveCwd.addEventListener('click', (e) => {
+async function pickDirectory() {
+  if (state.pickingCwd) return;
+  state.pickingCwd = true;
+  renderCwdSettings();
+  try {
+    const res = await callServer(
+      'app_pick_directory',
+      { initialDir: getEffectiveCwd() },
+      { timeout: 300000 }
+    );
+    if (!res || res.canceled) return;
+    if (res.config) state.config = res.config;
+    if (Array.isArray(res.skills)) state.skills = res.skills;
+    if (typeof res.revision === 'number') state.revision = res.revision;
+    els.cwdInput.value = getEffectiveCwd();
+    renderControls();
+    if (state.openPopover === 'slash') renderSlashList();
+    showToast('已切换工作目录');
+  } catch (err) {
+    showToast('选择文件夹失败: ' + (err?.message || err));
+  } finally {
+    state.pickingCwd = false;
+    renderCwdSettings();
+  }
+}
+
+els.btnPickCwd.addEventListener('mousedown', (e) => {
+  // Prevent cwdInput blur from firing save before picker opens
+  e.preventDefault();
+});
+
+els.btnPickCwd.addEventListener('click', (e) => {
   e.stopPropagation();
-  saveCwdSetting();
+  pickDirectory();
+});
+
+els.cwdInput.addEventListener('dblclick', (e) => {
+  e.stopPropagation();
+  pickDirectory();
+});
+
+els.cwdInput.addEventListener('blur', () => {
+  if (state.pickingCwd) return;
+  saveCwdSetting({ closeAfter: false }).catch(() => {});
 });
 
 els.btnNew.addEventListener('click', () => {
@@ -1790,7 +1840,7 @@ els.btnReloadSkills.addEventListener('click', (e) => {
 els.cwdInput.addEventListener('keydown', async (e) => {
   if (e.key === 'Enter') {
     e.preventDefault();
-    await saveCwdSetting();
+    await saveCwdSetting({ closeAfter: true });
   } else if (e.key === 'Escape') {
     state.settingsOpen = false;
     renderSettingsDrawer();

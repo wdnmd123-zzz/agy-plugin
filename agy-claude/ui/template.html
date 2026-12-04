@@ -249,6 +249,46 @@
       color: var(--text-secondary);
     }
 
+    .cwd-picker-wrap {
+      position: relative;
+      display: flex;
+      align-items: center;
+      width: 100%;
+    }
+
+    .cwd-picker-wrap .cwd-input {
+      padding-right: 32px;
+    }
+
+    .btn-pick-folder {
+      position: absolute;
+      right: 4px;
+      top: 50%;
+      transform: translateY(-50%);
+      width: 24px;
+      height: 24px;
+      padding: 0;
+      border: 1px solid transparent;
+      border-radius: 5px;
+      background: transparent;
+      color: var(--text-secondary);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+    }
+
+    .btn-pick-folder:hover {
+      background: var(--bg-tertiary);
+      border-color: var(--border-primary);
+      color: var(--accent);
+    }
+
+    .btn-pick-folder:disabled {
+      opacity: 0.45;
+      cursor: wait;
+    }
+
     /* History Drawer */
     .history-drawer {
       position: absolute;
@@ -1457,9 +1497,11 @@
             <span>自动跟随当前对话工作目录</span>
           </label>
           <div id="cwdStatusHint" class="cwd-hint">正在检测当前对话目录…</div>
-          <div class="settings-row">
-            <input id="cwdInput" class="cwd-input" placeholder="输入工作目录绝对路径..." />
-            <button id="btnSaveCwd" class="btn-save-inline">保存</button>
+          <div class="cwd-picker-wrap">
+            <input id="cwdInput" class="cwd-input" placeholder="点击右侧图标选择文件夹，或直接输入路径..." />
+            <button id="btnPickCwd" class="btn-pick-folder" type="button" title="打开系统文件夹选择器" aria-label="打开系统文件夹选择器">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+            </button>
           </div>
         </div>
         <label id="resumeWrap" class="resume-toggle" style="display:none;">

@@ -2046,6 +2046,13 @@ const TOOLS = [
     _meta: APP_ONLY_META,
   },
   {
+    name: 'app_get_ui_html',
+    title: 'App Get UI HTML',
+    description: 'Return the latest built app HTML from disk so the running panel can hot-reload itself.',
+    inputSchema: { type: 'object', properties: {} },
+    _meta: APP_ONLY_META,
+  },
+  {
     name: 'app_reload_models',
     title: 'App Reload Models',
     description: 'Reload available models from ~/.claude/settings.json.',
@@ -2425,6 +2432,27 @@ server.setRequestHandler(CallToolRequestSchema, async (req, extra) => {
       content: [{ type: 'text', text: restart.scheduled ? 'restarting' : 'reloaded' }],
       structuredContent: { status, restart },
     };
+  }
+
+  if (name === 'app_get_ui_html') {
+    if (!fs.existsSync(UI_HTML_PATH)) {
+      return {
+        isError: true,
+        content: [{ type: 'text', text: `未找到界面文件: ${UI_HTML_PATH}` }],
+      };
+    }
+    try {
+      const html = fs.readFileSync(UI_HTML_PATH, 'utf8');
+      return {
+        content: [{ type: 'text', text: 'ok' }],
+        structuredContent: { html, uiMtime: fileMtime(UI_HTML_PATH) },
+      };
+    } catch (err) {
+      return {
+        isError: true,
+        content: [{ type: 'text', text: `读取界面文件失败: ${err?.message || err}` }],
+      };
+    }
   }
 
   if (name === 'app_reload_models') {

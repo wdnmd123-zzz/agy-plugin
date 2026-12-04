@@ -217,10 +217,12 @@ els.timeline.addEventListener('scroll', () => {
 });
 
 // ---------------------------------------------------------------------------
-// MCP App SDK setup
+// MCP App SDK setup (reuses existing connected App instance across hot UI swaps)
 // ---------------------------------------------------------------------------
 
-const app = new App({ name: 'agy-claude', version: '1.0.0' }, {});
+const reusedBridge = window.__AGY_CLAUDE_HOST_BRIDGE__ || null;
+const app = reusedBridge?.app || new App({ name: 'agy-claude', version: '1.0.0' }, {});
+let liveClockTimer = null;
 
 async function openWorkspaceFile(filePath) {
   const uri = toFileUri(filePath);
@@ -432,18 +434,23 @@ async function loadPluginStatus() {
 
 // Replace the running panel document with the freshly built UI (no manual panel close/open).
 async function swapToLatestUi() {
-  const res = await app.readServerResource({ uri: 'ui://agy-claude/app.html' });
-  const html = res?.contents?.[0]?.text;
+  const res = await callServer('app_get_ui_html');
+  const html = res?.html;
   if (typeof html !== 'string' || html.length < 5000 || !html.includes('<html')) {
     throw new Error('读取新版界面失败');
   }
-  clearTimeout(state.pollTimer);
+  window.__AGY_CLAUDE_HOST_BRIDGE__ = { app, hostContext: app.getHostContext?.() || reusedBridge?.hostContext || null };
   showToast('正在加载新版界面…');
   setTimeout(() => {
+    try {
+      window.__AGY_CLAUDE_CLEANUP__?.();
+    } catch {
+      // ignore
+    }
     document.open();
     document.write(html);
     document.close();
-  }, 350);
+  }, 300);
 }
 
 async function waitForServerRestart(oldPid, timeoutMs) {
@@ -1967,8 +1974,11 @@ document.addEventListener('click', (e) => {
 // ---------------------------------------------------------------------------
 
 async function boot() {
-  await app.connect();
-  const ctx = app.getHostContext();
+  if (!reusedBridge?.app) {
+    await app.connect();
+    window.__AGY_CLAUDE_HOST_BRIDGE__ = { app, hostContext: app.getHostContext?.() || null };
+  }
+  const ctx = app.getHostContext?.() || reusedBridge?.hostContext;
   if (ctx?.theme) applyDocumentTheme(ctx.theme);
   if (ctx?.styles?.variables) applyHostStyleVariables(ctx.styles.variables);
 
@@ -1981,8 +1991,16 @@ async function boot() {
   }
 
   schedulePoll(1000);
-  setInterval(updateLiveClock, 1000);
+  liveClockTimer = setInterval(updateLiveClock, 1000);
+  window.__AGY_CLAUDE_CLEANUP__ = () => {
+    clearTimeout(state.pollTimer);
+    clearTimeout(state.contextSearchTimer);
+    clearInterval(liveClockTimer);
+  };
   loadPluginStatus();
+  if (reusedBridge?.app) {
+    showToast('已热加载新版界面');
+  }
 }
 
 boot().catch((err) => {

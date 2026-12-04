@@ -238,6 +238,17 @@
 
     .plugin-status .warn { color: var(--accent); }
 
+    .cwd-hint {
+      font-size: 11px;
+      line-height: 1.4;
+      color: var(--text-tertiary);
+      margin-bottom: 5px;
+    }
+
+    .cwd-hint.following {
+      color: var(--text-secondary);
+    }
+
     /* History Drawer */
     .history-drawer {
       position: absolute;
@@ -1439,7 +1450,11 @@
       </div>
       <div class="extra-section">
         <div>
-          <div class="extra-label" style="margin-bottom:4px;">默认工作目录（按 Enter 或点击保存）</div>
+          <label class="resume-toggle" style="margin-bottom:4px;">
+            <input id="chkFollowCwd" type="checkbox" checked />
+            <span>自动跟随当前对话工作目录</span>
+          </label>
+          <div id="cwdStatusHint" class="cwd-hint">正在检测当前对话目录…</div>
           <div class="settings-row">
             <input id="cwdInput" class="cwd-input" placeholder="输入工作目录绝对路径..." />
             <button id="btnSaveCwd" class="btn-save-inline">保存</button>

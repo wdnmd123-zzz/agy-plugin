@@ -40,7 +40,16 @@ const TOOL_ICONS = {
 
 const state = {
   revision: 0,
-  config: { model: '', effort: 'xhigh', permissionMode: 'auto', defaultCwd: '' },
+  config: {
+    model: '',
+    effort: 'xhigh',
+    permissionMode: 'auto',
+    defaultCwd: '',
+    effectiveCwd: '',
+    followConversationCwd: true,
+    cwdSource: 'manual',
+    conversationCwd: '',
+  },
   availableModels: [],
   skills: [],
   attachments: [],
@@ -84,6 +93,8 @@ const els = {
   historyDrawer: document.getElementById('historyDrawer'),
   settingsDrawer: document.getElementById('settingsDrawer'),
   btnSaveCwd: document.getElementById('btnSaveCwd'),
+  chkFollowCwd: document.getElementById('chkFollowCwd'),
+  cwdStatusHint: document.getElementById('cwdStatusHint'),
   pluginStatusLine: document.getElementById('pluginStatusLine'),
   btnPluginRefresh: document.getElementById('btnPluginRefresh'),
   toast: document.getElementById('toast'),
@@ -346,11 +357,41 @@ function formatFileSize(bytes) {
   return `${(bytes / (1024 * 1024)).toFixed(1)}MB`;
 }
 
+function getEffectiveCwd() {
+  return state.config.effectiveCwd || state.config.defaultCwd || '';
+}
+
+function getExplicitCwdArg() {
+  return state.config.followConversationCwd === false ? state.config.defaultCwd : undefined;
+}
+
+function renderCwdSettings() {
+  const cfg = state.config;
+  const follow = cfg.followConversationCwd !== false;
+  els.chkFollowCwd.checked = follow;
+  if (document.activeElement !== els.cwdInput) {
+    els.cwdInput.value = getEffectiveCwd();
+  }
+  if (!follow) {
+    els.cwdStatusHint.textContent = '已锁定为手动指定的固定目录（按 Enter 或点保存修改）';
+    els.cwdStatusHint.classList.remove('following');
+  } else if (cfg.cwdSource === 'conversation') {
+    els.cwdStatusHint.textContent = '已跟随当前 Antigravity 对话目录（手动保存可改为固定目录）';
+    els.cwdStatusHint.classList.add('following');
+  } else if (cfg.cwdSource === 'latest-conversation') {
+    els.cwdStatusHint.textContent = '已跟随最近活跃对话目录（全局面板视图）';
+    els.cwdStatusHint.classList.add('following');
+  } else {
+    els.cwdStatusHint.textContent = '暂未捕获当前对话目录（发消息后自动同步，当前使用兜底目录）';
+    els.cwdStatusHint.classList.remove('following');
+  }
+}
+
 function renderSettingsDrawer() {
   els.settingsDrawer.classList.toggle('open', state.settingsOpen);
   els.btnSettings.classList.toggle('active', state.settingsOpen);
-  if (state.settingsOpen && document.activeElement !== els.cwdInput) {
-    els.cwdInput.value = state.config.defaultCwd || '';
+  if (state.settingsOpen) {
+    renderCwdSettings();
   }
 }
 
@@ -567,9 +608,7 @@ function renderControls() {
   const m = modeInfo(cfg.permissionMode);
   els.selectedModeIcon.innerHTML = MODE_SVGS[m.id] || MODE_SVGS.auto;
   els.selectedModeText.textContent = m.label;
-  if (document.activeElement !== els.cwdInput) {
-    els.cwdInput.value = cfg.defaultCwd || '';
-  }
+  renderCwdSettings();
   els.runCount.textContent = String(state.runs.length);
 
   // Model Popover list
@@ -1175,12 +1214,12 @@ async function loadContextFiles(query = '', refresh = false) {
   renderContextList();
   try {
     const res = await callServer('app_list_workspace_files', {
-      cwd: state.config.defaultCwd,
+      cwd: getExplicitCwdArg(),
       query,
       refresh,
     });
     state.contextFiles = Array.isArray(res?.files) ? res.files : [];
-    state.contextCwd = res?.cwd || state.config.defaultCwd || '';
+    state.contextCwd = res?.cwd || getEffectiveCwd();
     state.contextActiveIdx = 0;
   } catch (err) {
     state.contextFiles = [];
@@ -1377,7 +1416,7 @@ function renderSlashList() {
 
 async function refreshSkills(showNotice = false) {
   try {
-    const res = await callServer('app_list_skills', { cwd: state.config.defaultCwd, refresh: showNotice });
+    const res = await callServer('app_list_skills', { cwd: getExplicitCwdArg(), refresh: showNotice });
     if (Array.isArray(res?.skills)) {
       state.skills = res.skills;
       if (state.openPopover === 'slash') renderSlashList();
@@ -1532,7 +1571,7 @@ async function submitPrompt() {
   try {
     const payload = await callServer('app_start_run', {
       prompt: text,
-      cwd: state.config.defaultCwd,
+      cwd: getExplicitCwdArg(),
       resumeSessionId,
       attachments: outgoingAttachments,
     });
@@ -1557,6 +1596,7 @@ async function pollOnce() {
     const payload = await callServer('app_get_state', {
       selectedRunId: state.isNewDraft ? undefined : state.selectedRunId || undefined,
       knownRevision: state.revision,
+      knownCwd: getEffectiveCwd() || undefined,
     });
     applyPayload(payload, { autoFocusLatest: true });
   } catch {
@@ -1591,17 +1631,30 @@ els.btnSettings.addEventListener('click', (e) => {
   state.settingsOpen = !state.settingsOpen;
   renderSettingsDrawer();
   if (state.settingsOpen) {
-    els.cwdInput.value = state.config.defaultCwd || '';
+    els.cwdInput.value = getEffectiveCwd();
     els.cwdInput.focus();
     loadPluginStatus();
+  }
+});
+
+els.chkFollowCwd.addEventListener('change', async (e) => {
+  e.stopPropagation();
+  const follow = Boolean(els.chkFollowCwd.checked);
+  try {
+    await updateConfig({ followConversationCwd: follow });
+    renderCwdSettings();
+    showToast(follow ? '已开启自动跟随当前对话目录' : '已关闭自动跟随，使用固定工作目录');
+  } catch (err) {
+    els.chkFollowCwd.checked = !follow;
+    showToast('更新设置失败: ' + (err?.message || err));
   }
 });
 
 async function saveCwdSetting() {
   const val = els.cwdInput.value.trim();
   if (val) {
-    await updateConfig({ defaultCwd: val });
-    showToast('已更新默认工作目录');
+    await updateConfig({ defaultCwd: val, followConversationCwd: false });
+    showToast('已固定工作目录（可随时重新勾选自动跟随）');
   }
   state.settingsOpen = false;
   renderSettingsDrawer();

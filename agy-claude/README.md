@@ -8,6 +8,7 @@ Antigravity (AGY) 的 **Claude Code 实时协作插件（MCP App Plugin）**：�
   - 自动读取本机 `~/.claude/settings.json` 的 `modelPicker.options` 模型列表（完整兼容自定义代理/路由模型，如 DeepSeek 等，且绝不读取或暴露任何密钥）；
   - 5 档圆点思考强度切换（`low` / `medium` / `high` / `xhigh` / `max`）；
   - 权限模式切换（`自动模式`、`自动改文件`、`仅规划`、`手动确认`、`仅白名单`、`跳过权限`）；
+  - **工作目录默认自动跟随当前 Antigravity 对话的工作区**：通过内置 `SessionStart` / `PreInvocation` Hook 记录各对话目录并按对话隔离匹配，也支持在 ⚙ 设置里随时改为固定目录；
   - 侧边栏配置自动持久化，**Antigravity 通过插件派发任务时默认直接沿用你的当前面板选择**。
 - **实时流式执行监控**：
   - 基于 `claude -p --output-format stream-json --verbose --include-partial-messages`；

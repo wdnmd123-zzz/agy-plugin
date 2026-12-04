@@ -30,6 +30,7 @@ const DATA_DIR = parseArg('--data-dir=', path.join(PLUGIN_ROOT, '.data'));
 const RUNS_DIR = path.join(DATA_DIR, 'runs');
 const UPLOADS_DIR = path.join(DATA_DIR, 'uploads');
 const CONFIG_FILE = path.join(DATA_DIR, 'config.json');
+const CONVERSATION_CWDS_FILE = path.join(DATA_DIR, 'conversation-cwds.json');
 const UI_HTML_PATH = process.env.CLAUDE_CODE_APP_HTML || path.join(PLUGIN_ROOT, 'ui', 'dist', 'app.html');
 
 fs.mkdirSync(RUNS_DIR, { recursive: true });
@@ -149,6 +150,7 @@ function loadConfig() {
     effort: VALID_EFFORTS.has(saved.effort) ? saved.effort : discoveredSettings.defaultEffort,
     permissionMode: VALID_MODES.has(saved.permissionMode) ? saved.permissionMode : 'auto',
     defaultCwd: validSavedCwd || os.homedir(),
+    followConversationCwd: saved.followConversationCwd !== false,
   };
 }
 
@@ -164,9 +166,107 @@ function saveConfig(patch) {
   if (typeof patch.defaultCwd === 'string' && patch.defaultCwd.trim()) {
     next.defaultCwd = patch.defaultCwd.trim();
   }
+  if (typeof patch.followConversationCwd === 'boolean') {
+    next.followConversationCwd = patch.followConversationCwd;
+  }
   currentConfig = next;
   fs.writeFileSync(CONFIG_FILE, JSON.stringify(currentConfig, null, 2), 'utf8');
   return currentConfig;
+}
+
+// ---------------------------------------------------------------------------
+// Antigravity conversation working directory tracking (populated by hooks/track-cwd.mjs)
+// ---------------------------------------------------------------------------
+
+let convCwdCache = { mtime: 0, latest: null, byConversation: {} };
+
+function normalizeValidDir(p) {
+  if (typeof p !== 'string' || !p.trim()) return '';
+  try {
+    const resolved = path.resolve(p.trim());
+    if (!isPluginInternalDir(resolved) && fs.existsSync(resolved) && fs.statSync(resolved).isDirectory()) {
+      return resolved;
+    }
+  } catch {
+    // ignore
+  }
+  return '';
+}
+
+function syncConversationCwds() {
+  try {
+    if (!fs.existsSync(CONVERSATION_CWDS_FILE)) return;
+    const mtime = fs.statSync(CONVERSATION_CWDS_FILE).mtimeMs;
+    if (mtime === convCwdCache.mtime) return;
+    const raw = JSON.parse(fs.readFileSync(CONVERSATION_CWDS_FILE, 'utf8'));
+    if (raw && typeof raw === 'object') {
+      convCwdCache = {
+        mtime,
+        latest: raw.latest || null,
+        byConversation: raw.byConversation && typeof raw.byConversation === 'object' ? raw.byConversation : {},
+      };
+      globalRevision += 1;
+    }
+  } catch {
+    // ignore transient read error while hook is writing
+  }
+}
+
+function recordConversationCwd(convId, rawCwd) {
+  const cwd = normalizeValidDir(rawCwd);
+  if (!cwd) return;
+  syncConversationCwds();
+  const prev = convId ? convCwdCache.byConversation?.[convId] : null;
+  if (prev && prev.cwd === cwd) return;
+  const now = Date.now();
+  const byConversation = { ...(convCwdCache.byConversation || {}) };
+  if (convId) {
+    byConversation[convId] = { cwd, workspacePaths: [cwd], updatedAt: now };
+  }
+  const latest = { conversationId: convId || convCwdCache.latest?.conversationId || '', cwd, updatedAt: now };
+  const store = { latest, byConversation };
+  try {
+    fs.writeFileSync(CONVERSATION_CWDS_FILE, JSON.stringify(store, null, 2), 'utf8');
+    const mtime = fs.statSync(CONVERSATION_CWDS_FILE).mtimeMs;
+    convCwdCache = { mtime, latest, byConversation };
+    globalRevision += 1;
+  } catch {
+    // ignore
+  }
+}
+
+function getRequestConversationId(req, extra) {
+  const meta = req?.params?._meta || extra?._meta || {};
+  const id = meta['antigravity.google/conversation_id'];
+  return typeof id === 'string' ? id.trim() : '';
+}
+
+function resolveConfigForConversation(convId) {
+  syncConversationCwds();
+  const follow = currentConfig.followConversationCwd !== false;
+  let conversationCwd = '';
+  let cwdSource = 'manual';
+
+  if (convId) {
+    conversationCwd = normalizeValidDir(convCwdCache.byConversation?.[convId]?.cwd);
+    if (follow && conversationCwd) {
+      cwdSource = 'conversation';
+    }
+  } else {
+    conversationCwd = normalizeValidDir(convCwdCache.latest?.cwd);
+    if (follow && conversationCwd) {
+      cwdSource = 'latest-conversation';
+    }
+  }
+
+  const effectiveCwd = follow && conversationCwd ? conversationCwd : currentConfig.defaultCwd;
+  return {
+    ...currentConfig,
+    effectiveCwd,
+    conversationCwd: conversationCwd || '',
+    cwdSource,
+    conversationId: convId || null,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -1706,6 +1806,7 @@ const TOOLS = [
       properties: {
         selectedRunId: { type: 'string' },
         knownRevision: { type: 'number' },
+        knownCwd: { type: 'string' },
       },
     },
     _meta: APP_ONLY_META,
@@ -1713,7 +1814,7 @@ const TOOLS = [
   {
     name: 'app_save_config',
     title: 'App Save Config',
-    description: 'Persist model, effort, permissionMode, and defaultCwd selected in the UI.',
+    description: 'Persist model, effort, permissionMode, defaultCwd, and followConversationCwd selected in the UI.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1721,6 +1822,7 @@ const TOOLS = [
         effort: { type: 'string' },
         permissionMode: { type: 'string' },
         defaultCwd: { type: 'string' },
+        followConversationCwd: { type: 'boolean' },
       },
     },
     _meta: APP_ONLY_META,
@@ -1913,27 +2015,29 @@ server.setRequestHandler(ReadResourceRequestSchema, async (req) => {
   };
 });
 
-function buildUiPayload(selectedRunId) {
+function buildUiPayload(selectedRunId, convId = '') {
+  const resolvedConfig = resolveConfigForConversation(convId);
   const targetId = (selectedRunId && runs.has(selectedRunId) ? selectedRunId : latestRunId) || null;
   const activeRun = targetId ? serializeFullRun(runs.get(targetId)) : null;
   return {
     revision: globalRevision,
-    config: currentConfig,
+    config: resolvedConfig,
     availableModels: discoveredSettings.availableModels,
-    skills: discoverSkills(currentConfig.defaultCwd),
+    skills: discoverSkills(resolvedConfig.effectiveCwd),
     runs: listRunSummaries(),
     activeRun,
     latestRunId,
   };
 }
 
-server.setRequestHandler(CallToolRequestSchema, async (req) => {
+server.setRequestHandler(CallToolRequestSchema, async (req, extra) => {
   const name = req.params.name;
   const args = req.params.arguments || {};
+  const convId = getRequestConversationId(req, extra);
 
   if (name === 'open_claude_panel') {
     discoveredSettings = readClaudeUserSettings();
-    const payload = buildUiPayload(args.runId);
+    const payload = buildUiPayload(args.runId, convId);
     const activeText = payload.activeRun
       ? `当前任务: ${payload.activeRun.title} (${payload.activeRun.status})`
       : '当前无活动任务';
@@ -1941,7 +2045,7 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
       content: [
         {
           type: 'text',
-          text: `Claude Code 面板已就绪。模型: ${currentConfig.model} | 思考强度: ${currentConfig.effort} | 权限模式: ${currentConfig.permissionMode} | ${activeText}`,
+          text: `Claude Code 面板已就绪。模型: ${payload.config.model} | 思考强度: ${payload.config.effort} | 权限模式: ${payload.config.permissionMode} | 目录: ${payload.config.effectiveCwd} | ${activeText}`,
         },
       ],
       structuredContent: payload,
@@ -1950,8 +2054,9 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
 
   if (name === 'claude_get_config') {
     discoveredSettings = readClaudeUserSettings();
+    const resolvedConfig = resolveConfigForConversation(convId);
     const data = {
-      config: currentConfig,
+      config: resolvedConfig,
       availableModels: discoveredSettings.availableModels,
     };
     return {
@@ -1967,17 +2072,21 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
         content: [{ type: 'text', text: 'Missing required argument: prompt' }],
       };
     }
+    if (args.cwd && convId) {
+      recordConversationCwd(convId, args.cwd);
+    }
+    const resolvedConfig = resolveConfigForConversation(convId);
     const run = startRun({
       prompt: args.prompt,
       title: args.title,
-      cwd: args.cwd,
+      cwd: args.cwd || resolvedConfig.effectiveCwd,
       resumeSessionId: args.resumeSessionId,
       model: args.model,
       effort: args.effort,
       permissionMode: args.permissionMode,
       source: 'antigravity',
     });
-    const payload = buildUiPayload(run.id);
+    const payload = buildUiPayload(run.id, convId);
     return {
       content: [
         {
@@ -2034,12 +2143,15 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
 
   // ---------------- App-only handlers ----------------
   if (name === 'app_get_state') {
+    const resolvedConfig = resolveConfigForConversation(convId);
     const targetId = args.selectedRunId || latestRunId;
     const anyRunning = Array.from(runs.values()).some((r) => r.status === 'running');
+    const cwdSame = !args.knownCwd || args.knownCwd === resolvedConfig.effectiveCwd;
     if (
       typeof args.knownRevision === 'number' &&
       args.knownRevision === globalRevision &&
       !anyRunning &&
+      cwdSame &&
       (!args.selectedRunId || args.selectedRunId === targetId)
     ) {
       return {
@@ -2047,7 +2159,7 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
         structuredContent: { unchanged: true, revision: globalRevision },
       };
     }
-    const payload = buildUiPayload(args.selectedRunId);
+    const payload = buildUiPayload(args.selectedRunId, convId);
     return {
       content: [{ type: 'text', text: 'ok' }],
       structuredContent: payload,
@@ -2055,17 +2167,18 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
   }
 
   if (name === 'app_save_config') {
-    const prevCwd = currentConfig.defaultCwd;
-    const updated = saveConfig(args);
-    if (updated.defaultCwd !== prevCwd) {
+    const prevEffective = resolveConfigForConversation(convId).effectiveCwd;
+    saveConfig(args);
+    const resolvedConfig = resolveConfigForConversation(convId);
+    if (resolvedConfig.effectiveCwd !== prevEffective) {
       workspaceIndexCache.clear();
     }
     globalRevision += 1;
     return {
       content: [{ type: 'text', text: 'saved' }],
       structuredContent: {
-        config: updated,
-        skills: discoverSkills(updated.defaultCwd),
+        config: resolvedConfig,
+        skills: discoverSkills(resolvedConfig.effectiveCwd),
         revision: globalRevision,
       },
     };
@@ -2080,15 +2193,16 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
         content: [{ type: 'text', text: '请输入任务内容或添加附件' }],
       };
     }
+    const resolvedConfig = resolveConfigForConversation(convId);
     const run = startRun({
       prompt: promptStr,
       title: args.title,
-      cwd: args.cwd,
+      cwd: args.cwd || resolvedConfig.effectiveCwd,
       resumeSessionId: args.resumeSessionId,
       attachments,
       source: 'user',
     });
-    const payload = buildUiPayload(run.id);
+    const payload = buildUiPayload(run.id, convId);
     return {
       content: [{ type: 'text', text: 'started' }],
       structuredContent: payload,
@@ -2097,7 +2211,7 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
 
   if (name === 'app_stop_run') {
     stopRun(args.runId);
-    const payload = buildUiPayload(args.runId);
+    const payload = buildUiPayload(args.runId, convId);
     return {
       content: [{ type: 'text', text: 'stopped' }],
       structuredContent: payload,
@@ -2106,7 +2220,7 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
 
   if (name === 'app_delete_run') {
     deleteRun(args.runId);
-    const payload = buildUiPayload(null);
+    const payload = buildUiPayload(null, convId);
     return {
       content: [{ type: 'text', text: 'deleted' }],
       structuredContent: payload,
@@ -2125,7 +2239,8 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
     // 1) Always refresh in-process data (models, Claude commands/skills).
     discoveredSettings = readClaudeUserSettings();
     workspaceIndexCache.clear();
-    await probeClaudeCommands(currentConfig.defaultCwd, true).catch(() => null);
+    const resolvedConfig = resolveConfigForConversation(convId);
+    await probeClaudeCommands(resolvedConfig.effectiveCwd, true).catch(() => null);
     globalRevision += 1;
     // 2) Optionally ask the host to restart this server process.
     const status = getPluginStatus();
@@ -2139,7 +2254,7 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
   if (name === 'app_reload_models') {
     discoveredSettings = readClaudeUserSettings();
     globalRevision += 1;
-    const payload = buildUiPayload(null);
+    const payload = buildUiPayload(null, convId);
     return {
       content: [{ type: 'text', text: 'reloaded' }],
       structuredContent: payload,
@@ -2147,7 +2262,7 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
   }
 
   if (name === 'app_list_skills') {
-    const skillsCwd = args.cwd || currentConfig.defaultCwd;
+    const skillsCwd = args.cwd || resolveConfigForConversation(convId).effectiveCwd;
     // Wait for Claude's own command list (cached unless refresh requested); never fail on probe errors.
     await probeClaudeCommands(skillsCwd, Boolean(args.refresh)).catch(() => null);
     const skills = discoverSkills(skillsCwd);
@@ -2158,7 +2273,11 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
   }
 
   if (name === 'app_list_workspace_files') {
-    const res = searchWorkspaceFiles(args.cwd || currentConfig.defaultCwd, args.query || '', Boolean(args.refresh));
+    const res = searchWorkspaceFiles(
+      args.cwd || resolveConfigForConversation(convId).effectiveCwd,
+      args.query || '',
+      Boolean(args.refresh)
+    );
     return {
       content: [{ type: 'text', text: 'ok' }],
       structuredContent: res,

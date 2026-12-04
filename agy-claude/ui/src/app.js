@@ -85,7 +85,6 @@ const els = {
   settingsDrawer: document.getElementById('settingsDrawer'),
   btnSaveCwd: document.getElementById('btnSaveCwd'),
   pluginStatusLine: document.getElementById('pluginStatusLine'),
-  btnPluginSwitch: document.getElementById('btnPluginSwitch'),
   btnPluginRefresh: document.getElementById('btnPluginRefresh'),
   toast: document.getElementById('toast'),
   runStrip: document.getElementById('runStrip'),
@@ -508,33 +507,11 @@ async function refreshPlugin() {
   }
 }
 
-async function openMcpSwitch() {
-  const link = state.pluginStatus?.customizationLink || 'customization://agy-claude';
-  const canMessage = Boolean(app.getHostCapabilities?.()?.message);
-  if (canMessage) {
-    try {
-      await app.sendMessage({
-        role: 'user',
-        content: [{ type: 'text', text: `请给我 agy-claude 插件的开关入口：[agy-claude](${link})` }],
-      });
-      showToast('已在对话中发出开关入口，点击其中链接即可开启/关闭');
-      return;
-    } catch {
-      // fall through to manual hint
-    }
-  }
-  showToast('请在 Antigravity：设置 → Customizations → agy-claude 中开启/关闭');
-}
-
 els.btnPluginRefresh.addEventListener('click', (e) => {
   e.stopPropagation();
   refreshPlugin();
 });
 
-els.btnPluginSwitch.addEventListener('click', (e) => {
-  e.stopPropagation();
-  openMcpSwitch();
-});
 
 function renderAttachments() {
   const list = state.attachments;

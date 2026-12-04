@@ -1515,7 +1515,6 @@ function getPluginStatus() {
     uiMtime: fileMtime(WATCHED_PLUGIN_FILES[1]),
     activeRuns: activeChildren.size,
     canHostRestart: Boolean(process.env.ANTIGRAVITY_LS_ADDRESS && process.env.ANTIGRAVITY_CSRF_TOKEN),
-    customizationLink: `customization://${path.basename(PLUGIN_ROOT)}`,
   };
 }
 

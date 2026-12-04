@@ -6,15 +6,27 @@ import {
 import { z } from 'zod';
 import { createEffortSlider } from './effort-slider.js';
 
-const EFFORTS = [
-  { id: 'low', label: '低' },
-  { id: 'medium', label: '中' },
-  { id: 'high', label: '高' },
-  { id: 'xhigh', label: '极高' },
-  { id: 'max', label: '最大' },
-];
+// ---------------------------------------------------------------------------
+// Engine definitions — each engine keeps its own models, effort levels, modes,
+// icons and copy. Switching engines never copies settings across engines.
+// ---------------------------------------------------------------------------
 
-const MODES = [
+const EFFORT_LABELS = {
+  none: '无',
+  minimal: '极低',
+  low: '低',
+  medium: '中',
+  high: '高',
+  xhigh: '极高',
+  max: '最大',
+  ultra: '极限',
+};
+
+const DEFAULT_EFFORT_IDS = ['low', 'medium', 'high', 'xhigh', 'max'];
+
+const CLAUDE_EFFORTS = DEFAULT_EFFORT_IDS.map((id) => ({ id, label: EFFORT_LABELS[id] }));
+
+const CLAUDE_MODES = [
   { id: 'auto', icon: '⚡', label: '自动模式', desc: '全自动执行命令与编辑，适合与 Antigravity 联动' },
   { id: 'acceptEdits', icon: '✏️', label: '自动改文件', desc: '自动批准文件修改，命令受限' },
   { id: 'plan', icon: '📋', label: '仅规划模式', desc: '只分析与出方案，不修改文件' },
@@ -23,7 +35,54 @@ const MODES = [
   { id: 'bypassPermissions', icon: '🚀', label: '跳过权限', desc: '跳过所有权限检查（仅限受控环境）' },
 ];
 
+const CLAUDE_MODE_SVGS = {
+  auto: '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><polygon points="9 1.5 3.5 9 8 9 7 14.5 12.5 7 8 7 9 1.5"/></svg>',
+  acceptEdits: '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M11.5 2.5l2 2L5.5 12.5H3.5v-2z"/></svg>',
+  plan: '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="2.5" width="10" height="11" rx="1.5"/><line x1="5.5" y1="6" x2="10.5" y2="6"/><line x1="5.5" y1="9" x2="10.5" y2="9"/></svg>',
+  manual: '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2l5 2v4c0 3-2 5-5 6-3-1-5-3-5-6V4l5-2z"/></svg>',
+  dontAsk: '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="7" width="9" height="6.5" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 015 0v2"/></svg>',
+  bypassPermissions: '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="3.5 4.5 7.5 8 3.5 11.5"/><polyline points="8.5 4.5 12.5 8 8.5 11.5"/></svg>',
+};
+
+const CODEX_MODES = [
+  { id: 'workspace-write', icon: '⚡', label: '自动写入', desc: '工作区可写并自动执行，适合与 Antigravity 联动' },
+  { id: 'approve-for-me', icon: '🛡️', label: '自动审查', desc: '自动审查审批 + 工作区沙箱' },
+  { id: 'read-only', icon: '📋', label: '只读分析', desc: '只分析代码与输出方案，禁止修改文件' },
+  { id: 'danger-full-access', icon: '🔓', label: '完全访问', desc: '解除沙箱限制，允许访问工作区外与网络' },
+  { id: 'bypass', icon: '🚀', label: '跳过权限', desc: '跳过所有沙箱与确认（仅限受控环境）' },
+];
+
+const CODEX_MODE_SVGS = {
+  'workspace-write':
+    '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><polygon points="9 1.5 3.5 9 8 9 7 14.5 12.5 7 8 7 9 1.5"/></svg>',
+  'approve-for-me':
+    '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2l5 2v4c0 3-2 5-5 6-3-1-5-3-5-6V4l5-2z"/><polyline points="5.8 8 7.3 9.5 10.4 6.4"/></svg>',
+  'read-only':
+    '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="2.5" width="10" height="11" rx="1.5"/><line x1="5.5" y1="6" x2="10.5" y2="6"/><line x1="5.5" y1="9" x2="10.5" y2="9"/></svg>',
+  'danger-full-access':
+    '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="7" width="9" height="6.5" rx="1.5"/><path d="M5.5 7V4.8a2.5 2.5 0 014.9-.7"/></svg>',
+  bypass:
+    '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="3.5 4.5 7.5 8 3.5 11.5"/><polyline points="8.5 4.5 12.5 8 8.5 11.5"/></svg>',
+};
+
+const ANTIGRAVITY_ICON_SVG =
+  '<svg class="prompt-agy-icon" viewBox="16 22 148 136" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">' +
+  '<defs>' +
+  '<clipPath id="agy-ico-clip"><path d="M144.248 149.062C151.748 154.688 162.998 150.938 152.685 140.625C121.748 110.625 128.31 28.125 89.8727 28.125C51.4352 28.125 57.9977 110.625 27.0602 140.625C15.8102 151.875 27.9977 154.688 35.4977 149.062C64.5602 129.375 62.6852 94.6875 89.8727 94.6875C117.06 94.6875 115.185 129.375 144.248 149.062Z"/></clipPath>' +
+  '<radialGradient id="agy-ico-g" cx="56" cy="70" r="52" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#34A853"/><stop offset="60%" stop-color="#34A853" stop-opacity="0.72"/><stop offset="100%" stop-color="#34A853" stop-opacity="0"/></radialGradient>' +
+  '<radialGradient id="agy-ico-y" cx="84" cy="30" r="46" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#FBBC04"/><stop offset="55%" stop-color="#F9AB00" stop-opacity="0.82"/><stop offset="100%" stop-color="#FBBC04" stop-opacity="0"/></radialGradient>' +
+  '<radialGradient id="agy-ico-r" cx="118" cy="54" r="52" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#EA4335"/><stop offset="58%" stop-color="#EA4335" stop-opacity="0.82"/><stop offset="100%" stop-color="#EA4335" stop-opacity="0"/></radialGradient>' +
+  '</defs>' +
+  '<g clip-path="url(#agy-ico-clip)">' +
+  '<rect x="14" y="20" width="152" height="140" fill="#3186FF"/>' +
+  '<rect x="14" y="20" width="152" height="140" fill="url(#agy-ico-g)"/>' +
+  '<rect x="14" y="20" width="152" height="140" fill="url(#agy-ico-r)"/>' +
+  '<rect x="14" y="20" width="152" height="140" fill="url(#agy-ico-y)"/>' +
+  '</g>' +
+  '</svg>';
+
 const TOOL_ICONS = {
+  // Claude Code tools
   Write: '📝',
   Edit: '✏️',
   MultiEdit: '✏️',
@@ -36,11 +95,46 @@ const TOOL_ICONS = {
   Task: '🤖',
   WebFetch: '🌐',
   WebSearch: '🌐',
+  // Codex tools
+  Shell: '💻',
+  FileChange: '📝',
+  Plan: '🗂️',
+  MCP: '🔌',
+};
+
+const PROVIDERS = {
+  claude: {
+    id: 'claude',
+    label: 'Claude Code',
+    shortLabel: 'Claude',
+    effortTitle: '思考强度',
+    effortToast: '思考强度',
+    placeholder: '向 Claude Code 发送指令，输入 / 调用 Skill，Enter 发送 / Shift+Enter 换行',
+    slashPrefix: '/',
+    stopTitle: '停止正在运行的 Claude Code',
+    modes: CLAUDE_MODES,
+    modeSvgs: CLAUDE_MODE_SVGS,
+  },
+  codex: {
+    id: 'codex',
+    label: 'Codex',
+    shortLabel: 'Codex',
+    effortTitle: '推理强度',
+    effortToast: '推理强度',
+    placeholder: '向 Codex 发送指令，输入 / 或 $ 调用 Skill，Enter 发送 / Shift+Enter 换行',
+    slashPrefix: '/',
+    stopTitle: '停止正在运行的 Codex',
+    modes: CODEX_MODES,
+    modeSvgs: CODEX_MODE_SVGS,
+  },
 };
 
 const state = {
   revision: 0,
+  activeProvider: 'claude',
+  latestRunIds: { claude: null, codex: null },
   config: {
+    activeProvider: 'claude',
     model: '',
     effort: 'xhigh',
     permissionMode: 'auto',
@@ -57,6 +151,7 @@ const state = {
   activeRun: null,
   selectedRunId: null,
   isNewDraft: false,
+  switchingProvider: false,
   historyOpen: false,
   settingsOpen: false,
   filesExpanded: false,
@@ -65,12 +160,13 @@ const state = {
   pluginStatus: null,
   pluginBusy: false,
   pluginConfirmUntil: 0,
-  uiMtimeAtLoad: 0,
+  uiMtimeAtLoad: window.__AGY_CLAUDE_CODEX_HOST_BRIDGE__?.appliedUiMtime || 0,
   openPopover: null, // 'model' | 'mode' | 'extra' | 'context' | 'slash' | null
   slashQuery: '',
   slashRange: null, // { start, end }
   slashTriggeredByTyping: false,
   slashActiveIdx: 0,
+  slashPrefix: '/',
   contextFiles: [],
   contextCwd: '',
   contextLoading: false,
@@ -95,6 +191,10 @@ const els = {
   btnNew: document.getElementById('btnNew'),
   historyDrawer: document.getElementById('historyDrawer'),
   settingsDrawer: document.getElementById('settingsDrawer'),
+  engineBadge: document.getElementById('engineBadge'),
+  engineBadgeText: document.getElementById('engineBadgeText'),
+  btnEngineClaude: document.getElementById('btnEngineClaude'),
+  btnEngineCodex: document.getElementById('btnEngineCodex'),
   btnPickCwd: document.getElementById('btnPickCwd'),
   chkFollowCwd: document.getElementById('chkFollowCwd'),
   cwdStatusHint: document.getElementById('cwdStatusHint'),
@@ -102,6 +202,7 @@ const els = {
   btnPluginRefresh: document.getElementById('btnPluginRefresh'),
   toast: document.getElementById('toast'),
   runStrip: document.getElementById('runStrip'),
+  runEngineTag: document.getElementById('runEngineTag'),
   runSourceTag: document.getElementById('runSourceTag'),
   runTurnsChip: document.getElementById('runTurnsChip'),
   runFilesRow: document.getElementById('runFilesRow'),
@@ -110,6 +211,7 @@ const els = {
   modelList: document.getElementById('modelList'),
   btnReloadModels: document.getElementById('btnReloadModels'),
   effortRow: document.getElementById('effortRow'),
+  effortTitleText: document.getElementById('effortTitleText'),
   effortLabelText: document.getElementById('effortLabelText'),
   effortSliderWrap: document.getElementById('effortSliderWrap'),
   modePopover: document.getElementById('modePopover'),
@@ -204,12 +306,46 @@ function baseName(filePath) {
   return parts[parts.length - 1] || filePath;
 }
 
+function providerDef(id = state.activeProvider) {
+  return PROVIDERS[id === 'codex' ? 'codex' : 'claude'];
+}
+
+function providerLabel(id, short = false) {
+  const def = providerDef(id);
+  return short ? def.shortLabel : def.label;
+}
+
 function effortLabel(id) {
-  return EFFORTS.find((e) => e.id === id)?.label || id || '高';
+  return EFFORT_LABELS[id] || id || '高';
 }
 
 function modeInfo(id) {
-  return MODES.find((m) => m.id === id) || MODES[0];
+  const modes = providerDef().modes;
+  return modes.find((m) => m.id === id) || modes[0];
+}
+
+// Codex models may advertise their own reasoning levels via the catalog. Claude keeps the
+// fixed five levels. Fall back to the common list when no usable metadata is present.
+function levelsForModel(modelInfo) {
+  const supported = Array.isArray(modelInfo?.supportedReasoningLevels)
+    ? modelInfo.supportedReasoningLevels.filter((id) => EFFORT_LABELS[id])
+    : [];
+  const ids = supported.length >= 2 ? supported : DEFAULT_EFFORT_IDS;
+  return ids.map((id) => ({ id, label: EFFORT_LABELS[id] || id }));
+}
+
+function currentModelInfo() {
+  return state.availableModels.find((m) => m.model === state.config.model) || null;
+}
+
+function syncEffortLevels() {
+  const info = currentModelInfo();
+  const chosen = effortSlider.setLevels(levelsForModel(info), state.config.effort, info?.suggestedEffort);
+  if (chosen && chosen !== state.config.effort) {
+    state.config.effort = chosen;
+    els.selectedEffortText.textContent = effortLabel(chosen);
+    updateConfig({ effort: chosen }).catch(() => {});
+  }
 }
 
 // Track user scroll position so auto-scroll doesn't fight manual reading
@@ -222,8 +358,8 @@ els.timeline.addEventListener('scroll', () => {
 // MCP App SDK setup (reuses existing connected App instance across hot UI swaps)
 // ---------------------------------------------------------------------------
 
-const reusedBridge = window.__AGY_CLAUDE_HOST_BRIDGE__ || null;
-const app = reusedBridge?.app || new App({ name: 'agy-claude', version: '1.0.0' }, {});
+const reusedBridge = window.__AGY_CLAUDE_CODEX_HOST_BRIDGE__ || null;
+const app = reusedBridge?.app || new App({ name: 'agy-claude-codex', version: '1.0.0' }, {});
 let liveClockTimer = null;
 
 async function openWorkspaceFile(filePath) {
@@ -264,16 +400,27 @@ function applyPayload(payload, { autoFocusLatest = false } = {}) {
     return;
   }
   if (typeof payload.revision === 'number') state.revision = payload.revision;
+  if (payload.activeProvider && PROVIDERS[payload.activeProvider]) {
+    state.activeProvider = payload.activeProvider;
+  }
   if (payload.config) state.config = payload.config;
   if (Array.isArray(payload.availableModels)) state.availableModels = payload.availableModels;
   if (Array.isArray(payload.skills)) state.skills = payload.skills;
   if (Array.isArray(payload.runs)) state.runs = payload.runs;
+  if (payload.latestRunIds && typeof payload.latestRunIds === 'object') {
+    state.latestRunIds = {
+      claude: payload.latestRunIds.claude || null,
+      codex: payload.latestRunIds.codex || null,
+    };
+  }
 
-  // If a brand-new running task appeared (e.g. Antigravity just dispatched one!), auto-focus it
+  // If a brand-new running task of the active engine appeared (e.g. Antigravity just
+  // dispatched one!), auto-focus it — never steal focus for the other engine's runs.
   const prevLatestId = state.activeRun?.id;
   if (autoFocusLatest && payload.latestRunId && payload.latestRunId !== prevLatestId) {
     const newest = payload.runs?.find((r) => r.id === payload.latestRunId);
-    if (newest && newest.status === 'running') {
+    const newestProvider = newest?.provider || 'claude';
+    if (newest && newest.status === 'running' && newestProvider === state.activeProvider) {
       state.isNewDraft = false;
       state.selectedRunId = newest.id;
     }
@@ -283,12 +430,33 @@ function applyPayload(payload, { autoFocusLatest = false } = {}) {
     if (payload.activeRun) {
       state.activeRun = payload.activeRun;
       state.selectedRunId = payload.activeRun.id;
+      if (PROVIDERS[payload.activeRun.provider]) {
+        state.activeProvider = payload.activeRun.provider;
+      }
     } else if (!state.selectedRunId && payload.latestRunId) {
       state.selectedRunId = payload.latestRunId;
     }
   }
 
   renderAll();
+}
+
+// Apply a response from app_save_config / app_reload_models / app_pick_directory.
+function applyConfigResponse(res) {
+  if (typeof res?.revision === 'number') state.revision = res.revision;
+  if (res?.activeProvider && PROVIDERS[res.activeProvider]) state.activeProvider = res.activeProvider;
+  if (res?.config) state.config = res.config;
+  if (Array.isArray(res?.availableModels)) state.availableModels = res.availableModels;
+  if (Array.isArray(res?.skills)) state.skills = res.skills;
+  if (res?.latestRunIds && typeof res.latestRunIds === 'object') {
+    state.latestRunIds = {
+      claude: res.latestRunIds.claude || null,
+      codex: res.latestRunIds.codex || null,
+    };
+  }
+  renderEngineChrome();
+  renderControls();
+  if (state.openPopover === 'slash') renderSlashList();
 }
 
 // Register handlers BEFORE connect() so no initial notification is missed!
@@ -338,14 +506,23 @@ function updateLiveClock() {
   els.liveStatusPill.title = statusStr;
 }
 
-const MODE_SVGS = {
-  auto: '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><polygon points="9 1.5 3.5 9 8 9 7 14.5 12.5 7 8 7 9 1.5"/></svg>',
-  acceptEdits: '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M11.5 2.5l2 2L5.5 12.5H3.5v-2z"/></svg>',
-  plan: '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="2.5" width="10" height="11" rx="1.5"/><line x1="5.5" y1="6" x2="10.5" y2="6"/><line x1="5.5" y1="9" x2="10.5" y2="9"/></svg>',
-  manual: '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2l5 2v4c0 3-2 5-5 6-3-1-5-3-5-6V4l5-2z"/></svg>',
-  dontAsk: '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="7" width="9" height="6.5" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 015 0v2"/></svg>',
-  bypassPermissions: '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="3.5 4.5 7.5 8 3.5 11.5"/><polyline points="8.5 4.5 12.5 8 8.5 11.5"/></svg>',
-};
+// Engine chrome: accent theme, badge, segmented control, effort title and placeholder.
+function renderEngineChrome() {
+  const def = providerDef();
+  document.body.dataset.provider = def.id;
+  if (els.engineBadge) {
+    els.engineBadge.dataset.provider = def.id;
+    els.engineBadgeText.textContent = def.shortLabel;
+  }
+  if (els.btnEngineClaude) els.btnEngineClaude.classList.toggle('active', def.id === 'claude');
+  if (els.btnEngineCodex) els.btnEngineCodex.classList.toggle('active', def.id === 'codex');
+  if (els.btnEngineClaude) els.btnEngineClaude.disabled = state.switchingProvider;
+  if (els.btnEngineCodex) els.btnEngineCodex.disabled = state.switchingProvider;
+  if (els.effortTitleText) els.effortTitleText.textContent = def.effortTitle;
+  if (els.promptInput) els.promptInput.placeholder = def.placeholder;
+  state.slashPrefix = def.slashPrefix;
+  effortSlider.setTheme(def.id);
+}
 
 function syncSendBtnState() {
   const sendBtn = document.getElementById('btnSend');
@@ -398,10 +575,15 @@ function renderSettingsDrawer() {
   els.btnSettings.classList.toggle('active', state.settingsOpen);
   if (state.settingsOpen) {
     renderCwdSettings();
+    renderEngineChrome();
   }
 }
 
 // ---- Plugin / MCP service management (settings drawer) ----
+
+function isUiOutdated(s) {
+  return Boolean(s && state.uiMtimeAtLoad && s.uiMtime && s.uiMtime !== state.uiMtimeAtLoad);
+}
 
 function renderPluginStatus() {
   const s = state.pluginStatus;
@@ -412,11 +594,14 @@ function renderPluginStatus() {
     const parts = [`运行中${s.version ? ' · v' + escapeHtml(s.version) : ''} · PID ${s.pid} · 已运行 ${up}`];
     if (s.activeRuns > 0) parts.push(`${s.activeRuns} 个任务运行中`);
     let html = parts.join(' · ');
-    if (s.serverCodeChanged || s.uiChanged) {
-      html += `<br><span class="warn">磁盘上的插件文件已更新，点“刷新插件”即可应用</span>`;
-    }
-    if (!s.canHostRestart) {
-      html += `<br>服务无法自行重启：服务代码有更新时，“刷新插件”会请 Antigravity 在对话里代为重启`;
+    const uiOutdated = isUiOutdated(s);
+    if (s.serverCodeChanged) {
+      html += `<br><span class="warn">磁盘上的服务代码已更新，点“刷新插件”即可重启应用</span>`;
+      if (!s.canHostRestart) {
+        html += `<br>服务无法自行重启：点“刷新插件”后会请 Antigravity 在对话里代为重启`;
+      }
+    } else if (uiOutdated) {
+      html += `<br><span class="warn">磁盘上的界面文件已更新，点“刷新插件”即可热更新</span>`;
     }
     els.pluginStatusLine.innerHTML = html;
   }
@@ -441,11 +626,15 @@ async function swapToLatestUi() {
   if (typeof html !== 'string' || html.length < 5000 || !html.includes('<html')) {
     throw new Error('读取新版界面失败');
   }
-  window.__AGY_CLAUDE_HOST_BRIDGE__ = { app, hostContext: app.getHostContext?.() || reusedBridge?.hostContext || null };
+  window.__AGY_CLAUDE_CODEX_HOST_BRIDGE__ = {
+    app,
+    hostContext: app.getHostContext?.() || reusedBridge?.hostContext || null,
+    appliedUiMtime: res?.uiMtime || state.pluginStatus?.uiMtime || 0,
+  };
   showToast('正在加载新版界面…');
   setTimeout(() => {
     try {
-      window.__AGY_CLAUDE_CLEANUP__?.();
+      window.__AGY_CLAUDE_CODEX_CLEANUP__?.();
     } catch {
       // ignore
     }
@@ -484,7 +673,7 @@ async function askAgentToRestartServer(serverName) {
         {
           type: 'text',
           text:
-            `请重启 agy-claude 插件的 MCP 服务（serverName: ${serverName}），让已更新的代码生效。` +
+            `请重启 agy-Claude/Codex 插件的 MCP 服务（serverName: ${serverName}），让已更新的代码生效。` +
             '在终端按官方文档调用语言服务的 RefreshMcpServers（使用环境变量 ANTIGRAVITY_LS_ADDRESS 和 ' +
             'ANTIGRAVITY_CSRF_TOKEN），完成后一句话告知即可，不需要其它操作。',
         },
@@ -521,7 +710,7 @@ async function refreshPlugin() {
       restarted = await waitForServerRestart(oldPid, 25000);
     } else if (codeChanged) {
       // Server code on disk is newer than what is running: a restart is really needed.
-      if (await askAgentToRestartServer(res?.status?.serverName || 'agy-claude_runner')) {
+      if (await askAgentToRestartServer(res?.status?.serverName || 'agy-claude-codex_runner')) {
         waitedForAgent = true;
         els.btnPluginRefresh.textContent = '等待重启…';
         showToast('已请 Antigravity 代为重启服务，完成后会自动应用');
@@ -530,14 +719,14 @@ async function refreshPlugin() {
     }
 
     try {
-      applyPayload(await callServer('app_reload_models'));
+      applyPayload(await callServer('app_reload_models', { provider: state.activeProvider }));
     } catch {
       // ignore
     }
     await refreshSkills(false);
     await loadPluginStatus();
 
-    const uiNew = state.pluginStatus && state.uiMtimeAtLoad && state.pluginStatus.uiMtime !== state.uiMtimeAtLoad;
+    const uiNew = isUiOutdated(state.pluginStatus);
     if (restarted) {
       showToast(uiNew ? '服务已重启，正在应用新版界面' : '服务已重启，插件已刷新');
     } else if (restart?.scheduled || waitedForAgent) {
@@ -563,7 +752,6 @@ els.btnPluginRefresh.addEventListener('click', (e) => {
   e.stopPropagation();
   refreshPlugin();
 });
-
 
 function renderAttachments() {
   const list = state.attachments;
@@ -614,10 +802,13 @@ function removeAttachment(id) {
 
 function renderControls() {
   const cfg = state.config;
+  const def = providerDef();
+  renderEngineChrome();
+
   els.selectedModelText.textContent = cfg.model || '选择模型';
   els.selectedEffortText.textContent = effortLabel(cfg.effort);
   const m = modeInfo(cfg.permissionMode);
-  els.selectedModeIcon.innerHTML = MODE_SVGS[m.id] || MODE_SVGS.auto;
+  els.selectedModeIcon.innerHTML = def.modeSvgs[m.id] || def.modeSvgs[def.modes[0].id];
   els.selectedModeText.textContent = m.label;
   renderCwdSettings();
   els.runCount.textContent = String(state.runs.length);
@@ -635,19 +826,29 @@ function renderControls() {
       ${item.model === cfg.model ? '<span class="check-mark">✓</span>' : ''}
     `;
     div.addEventListener('click', async () => {
-      await updateConfig({ model: item.model });
+      const chosen = effortSlider.setLevels(levelsForModel(item), state.config.effort, item.suggestedEffort);
+      const patch = { model: item.model };
+      if (chosen && chosen !== state.config.effort) {
+        state.config.effort = chosen;
+        patch.effort = chosen;
+      }
+      await updateConfig(patch);
       closePopovers();
-      showToast(`已切换模型: ${item.model}`);
+      showToast(
+        patch.effort
+          ? `已切换模型: ${item.model} · ${def.effortTitle}: ${effortLabel(patch.effort)}`
+          : `已切换模型: ${item.model}`
+      );
     });
     els.modelList.appendChild(div);
   }
 
-  // Animated Effort Slider (Claude orange spark)
-  effortSlider.update({ effortId: cfg.effort });
+  // Animated Effort Slider (theme + levels follow the active engine/model)
+  syncEffortLevels();
 
-  // Permission Mode list
+  // Permission Mode list (per engine)
   els.modeList.innerHTML = '';
-  for (const mode of MODES) {
+  for (const mode of def.modes) {
     const div = document.createElement('div');
     div.className = 'popover-item' + (mode.id === cfg.permissionMode ? ' selected' : '');
     div.innerHTML = `
@@ -675,7 +876,7 @@ function renderControls() {
   }
 
   if (run && run.status === 'running') {
-    els.actionBtnWrap.innerHTML = `<button id="btnStop" class="stop-btn" title="停止正在运行的 Claude Code" aria-label="停止"><svg viewBox="0 0 16 16" width="12" height="12" fill="currentColor"><rect x="3" y="3" width="10" height="10" rx="2"/></svg></button>`;
+    els.actionBtnWrap.innerHTML = `<button id="btnStop" class="stop-btn" title="${escapeHtml(def.stopTitle)}" aria-label="停止"><svg viewBox="0 0 16 16" width="12" height="12" fill="currentColor"><rect x="3" y="3" width="10" height="10" rx="2"/></svg></button>`;
     document.getElementById('btnStop').addEventListener('click', async () => {
       const payload = await callServer('app_stop_run', { runId: run.id });
       applyPayload(payload);
@@ -711,11 +912,14 @@ function renderHistoryDrawer() {
         : r.status === 'stopped'
         ? 'var(--warning)'
         : 'var(--danger)';
+    const engineId = r.provider === 'codex' ? 'codex' : 'claude';
+    const engineLabel = engineId === 'codex' ? 'Codex' : 'Claude';
 
     item.innerHTML = `
       <div class="history-meta">
         <div class="history-title">
           <span style="width:7px;height:7px;border-radius:50%;background:${statusDotColor};flex-shrink:0;"></span>
+          <span class="source-tag engine-${engineId}">${engineLabel}</span>
           <span class="source-tag ${r.source === 'antigravity' ? 'antigravity' : 'user'}">${r.source === 'antigravity' ? 'Antigravity' : '手动'}</span>
           <span style="overflow:hidden;text-overflow:ellipsis;">${escapeHtml(r.title)}</span>
         </div>
@@ -735,6 +939,11 @@ function renderHistoryDrawer() {
       state.selectedRunId = r.id;
       state.historyOpen = false;
       state.promptExpanded = false;
+      if (engineId !== state.activeProvider) {
+        // Focusing another engine's run switches the panel to that engine (and its own config).
+        await switchProvider(engineId, { focusRunId: r.id, silent: true });
+        return;
+      }
       const payload = await callServer('app_get_state', { selectedRunId: r.id });
       applyPayload(payload);
     });
@@ -757,6 +966,11 @@ function renderRunStrip() {
     return;
   }
   els.runStrip.style.display = 'flex';
+  const engineId = run.provider === 'codex' ? 'codex' : 'claude';
+  if (els.runEngineTag) {
+    els.runEngineTag.className = `source-tag engine-${engineId}`;
+    els.runEngineTag.textContent = engineId === 'codex' ? 'Codex' : 'Claude Code';
+  }
   const isAgy = run.source === 'antigravity';
   els.runSourceTag.className = `source-tag ${isAgy ? 'antigravity' : 'user'}`;
   els.runSourceTag.textContent = isAgy ? 'Antigravity 派发' : '手动发送';
@@ -832,9 +1046,9 @@ function renderTimeline() {
       timelineNodes.clear();
       els.timeline.innerHTML = `
         <div class="empty-state">
-          <div class="empty-icon"><svg viewBox="0 0 24 24" width="24" height="24" xmlns="http://www.w3.org/2000/svg"><path d="M4.709 15.955l4.72-2.647.08-.23-.08-.128H9.2l-.79-.048-2.698-.073-2.339-.097-2.266-.122-.571-.121L0 11.784l.055-.352.48-.321.686.06 1.52.103 2.278.158 1.652.097 2.449.255h.389l.055-.157-.134-.098-.103-.097-2.358-1.596-2.552-1.688-1.336-.972-.724-.491-.364-.462-.158-1.008.656-.722.881.06.225.061.893.686 1.908 1.476 2.491 1.833.365.304.145-.103.019-.073-.164-.274-1.355-2.446-1.446-2.49-.644-1.032-.17-.619a2.97 2.97 0 01-.104-.729L6.283.134 6.696 0l.996.134.42.364.62 1.414 1.002 2.229 1.555 3.03.456.898.243.832.091.255h.158V9.01l.128-1.706.237-2.095.23-2.695.08-.76.376-.91.747-.492.584.28.48.685-.067.444-.286 1.851-.559 2.903-.364 1.942h.212l.243-.242.985-1.306 1.652-2.064.73-.82.85-.904.547-.431h1.033l.76 1.129-.34 1.166-1.064 1.347-.881 1.142-1.264 1.7-.79 1.36.073.11.188-.02 2.856-.606 1.543-.28 1.841-.315.833.388.091.395-.328.807-1.969.486-2.309.462-3.439.813-.042.03.049.061 1.549.146.662.036h1.622l3.02.225.79.522.474.638-.079.485-1.215.62-1.64-.389-3.829-.91-1.312-.329h-.182v.11l1.093 1.068 2.006 1.81 2.509 2.33.127.578-.322.455-.34-.049-2.205-1.657-.851-.747-1.926-1.62h-.128v.17l.444.649 2.345 3.521.122 1.08-.17.353-.608.213-.668-.122-1.374-1.925-1.415-2.167-1.143-1.943-.14.08-.674 7.254-.316.37-.729.28-.607-.461-.322-.747.322-1.476.389-1.924.315-1.53.286-1.9.17-.632-.012-.042-.14.018-1.434 1.967-2.18 2.945-1.726 1.845-.414.164-.717-.37.067-.662.401-.589 2.388-3.036 1.44-1.882.93-1.086-.006-.158h-.055L4.132 18.56l-1.13.146-.487-.456.061-.746.231-.243 1.908-1.312-.006.006z" fill="#D97757" fill-rule="nonzero"/></svg></div>
-          <h3>agy-claude 实时协作面板</h3>
-          <p>在下方切换模型、思考强度与权限模式后，Antigravity 派发任务时会自动沿用这些设置，并在这里实时展示 Claude 的思考与每一步工具调用。</p>
+          <div class="empty-icon"><svg viewBox="10 10 108 108" width="48" height="48" fill="none" xmlns="http://www.w3.org/2000/svg"><defs><clipPath id="emp-c"><rect x="12" y="12" width="104" height="104" rx="26"/></clipPath><clipPath id="emp-l"><polygon points="12,12 80,12 48,116 12,116"/></clipPath><clipPath id="emp-r"><polygon points="80,12 116,12 116,116 48,116"/></clipPath><linearGradient id="emp-bc" x1="12" y1="12" x2="72" y2="108" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#D97757" stop-opacity="0.26"/><stop offset="100%" stop-color="#D97757" stop-opacity="0.11"/></linearGradient><linearGradient id="emp-bx" x1="56" y1="20" x2="116" y2="116" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#38BDF8" stop-opacity="0.12"/><stop offset="100%" stop-color="#0EA5E9" stop-opacity="0.28"/></linearGradient><linearGradient id="emp-fc" x1="0" y1="0" x2="24" y2="24" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#EE8864"/><stop offset="100%" stop-color="#CB5E3B"/></linearGradient><linearGradient id="emp-fx" x1="0" y1="0" x2="24" y2="24" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#38BDF8"/><stop offset="55%" stop-color="#0EA5E9"/><stop offset="100%" stop-color="#0284C7"/></linearGradient><linearGradient id="emp-sl" x1="78" y1="14" x2="50" y2="114" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#E6825F" stop-opacity="0.82"/><stop offset="50%" stop-color="#94A3B8" stop-opacity="0.65"/><stop offset="100%" stop-color="#0EA5E9" stop-opacity="0.85"/></linearGradient><linearGradient id="emp-bd" x1="12" y1="12" x2="116" y2="116" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#E6825F" stop-opacity="0.74"/><stop offset="50%" stop-color="#94A3B8" stop-opacity="0.40"/><stop offset="100%" stop-color="#0EA5E9" stop-opacity="0.78"/></linearGradient></defs><g clip-path="url(#emp-c)"><g clip-path="url(#emp-l)"><rect x="12" y="12" width="104" height="104" fill="url(#emp-bc)"/></g><g clip-path="url(#emp-r)"><rect x="12" y="12" width="104" height="104" fill="url(#emp-bx)"/></g><line x1="80" y1="12" x2="48" y2="116" stroke="url(#emp-sl)" stroke-width="2.5" stroke-linecap="round"/><g transform="translate(19,23.5) scale(1.90)"><path d="M4.709 15.955l4.72-2.647.08-.23-.08-.128H9.2l-.79-.048-2.698-.073-2.339-.097-2.266-.122-.571-.121L0 11.784l.055-.352.48-.321.686.06 1.52.103 2.278.158 1.652.097 2.449.255h.389l.055-.157-.134-.098-.103-.097-2.358-1.596-2.552-1.688-1.336-.972-.724-.491-.364-.462-.158-1.008.656-.722.881.06.225.061.893.686 1.908 1.476 2.491 1.833.365.304.145-.103.019-.073-.164-.274-1.355-2.446-1.446-2.49-.644-1.032-.17-.619a2.97 2.97 0 01-.104-.729L6.283.134 6.696 0l.996.134.42.364.62 1.414 1.002 2.229 1.555 3.03.456.898.243.832.091.255h.158V9.01l.128-1.706.237-2.095.23-2.695.08-.76.376-.91.747-.492.584.28.48.685-.067.444-.286 1.851-.559 2.903-.364 1.942h.212l.243-.242.985-1.306 1.652-2.064.73-.82.85-.904.547-.431h1.033l.76 1.129-.34 1.166-1.064 1.347-.881 1.142-1.264 1.7-.79 1.36.073.11.188-.02 2.856-.606 1.543-.28 1.841-.315.833.388.091.395-.328.807-1.969.486-2.309.462-3.439.813-.042.03.049.061 1.549.146.662.036h1.622l3.02.225.79.522.474.638-.079.485-1.215.62-1.64-.389-3.829-.91-1.312-.329h-.182v.11l1.093 1.068 2.006 1.81 2.509 2.33.127.578-.322.455-.34-.049-2.205-1.657-.851-.747-1.926-1.62h-.128v.17l.444.649 2.345 3.521.122 1.08-.17.353-.608.213-.668-.122-1.374-1.925-1.415-2.167-1.143-1.943-.14.08-.674 7.254-.316.37-.729.28-.607-.461-.322-.747.322-1.476.389-1.924.315-1.53.286-1.9.17-.632-.012-.042-.14.018-1.434 1.967-2.18 2.945-1.726 1.845-.414.164-.717-.37.067-.662.401-.589 2.388-3.036 1.44-1.882.93-1.086-.006-.158h-.055L4.132 18.56l-1.13.146-.487-.456.061-.746.231-.243 1.908-1.312-.006.006z" fill="url(#emp-fc)" fill-rule="nonzero"/></g><g transform="translate(63.5,59) scale(1.90)"><path d="M13.798 23.976a5.7 5.7 0 0 1-2.26-.456 6.1 6.1 0 0 1-1.903-1.27 5.7 5.7 0 0 1-1.88.311 5.75 5.75 0 0 1-2.95-.79 6.2 6.2 0 0 1-2.188-2.159q-.81-1.366-.809-3.045 0-.695.19-1.51a6.4 6.4 0 0 1-1.475-2.038A5.95 5.95 0 0 1 0 10.573Q0 9.278.547 8.08q.547-1.2 1.523-2.062a5.5 5.5 0 0 1 2.307-1.223A5.7 5.7 0 0 1 5.472 2.35 6.1 6.1 0 0 1 7.565.623 5.8 5.8 0 0 1 10.206 0q1.19 0 2.26.456a6.1 6.1 0 0 1 1.903 1.27 5.7 5.7 0 0 1 1.88-.311q1.594 0 2.95.79a6 6 0 0 1 2.165 2.159q.832 1.366.832 3.045 0 .695-.19 1.51a6.3 6.3 0 0 1 1.475 2.062q.523 1.15.523 2.422a5.9 5.9 0 0 1-.547 2.493q-.547 1.2-1.546 2.086a5.4 5.4 0 0 1-2.284 1.199 5.56 5.56 0 0 1-1.118 2.445 5.9 5.9 0 0 1-2.07 1.727 5.8 5.8 0 0 1-2.64.623m-5.876-2.997q1.19 0 2.07-.504l4.472-2.589a.53.53 0 0 0 .238-.455v-2.062L8.945 18.7a.96.96 0 0 1-1.047 0l-4.496-2.613a.7.7 0 0 1-.024.168v.287q0 1.224.571 2.254a4.24 4.24 0 0 0 1.642 1.583q1.047.6 2.331.599m.238-3.908a.6.6 0 0 0 .262.072q.118 0 .238-.072l1.784-1.031-5.734-3.357q-.522-.312-.523-.935V6.545a4.3 4.3 0 0 0-1.903 1.63 4.25 4.25 0 0 0-.714 2.398q0 1.176.595 2.254.594 1.08 1.546 1.63zm5.638 5.323q1.26 0 2.284-.576a4.3 4.3 0 0 0 1.618-1.582q.595-1.008.595-2.254v-5.179a.47.47 0 0 0-.238-.431l-1.808-1.055v6.689q0 .624-.524.935l-4.496 2.613a4.3 4.3 0 0 0 2.57.84m.904-8.776v-3.26l-2.688-1.535-2.712 1.535v3.26l2.712 1.535zM7.756 5.97q0-.623.523-.935l4.496-2.613a4.3 4.3 0 0 0-2.569-.84q-1.26 0-2.284.576A4.3 4.3 0 0 0 6.304 3.74q-.57 1.008-.57 2.254v5.155q0 .287.237.455l1.785 1.055zM19.84 17.43a4.16 4.16 0 0 0 1.88-1.63 4.33 4.33 0 0 0 .713-2.397q0-1.176-.595-2.254-.594-1.08-1.546-1.63l-4.449-2.59q-.143-.096-.261-.072a.46.46 0 0 0-.238.072L13.56 7.936l5.758 3.38a.9.9 0 0 1 .38.384q.143.216.143.528zM15.059 5.25q.524-.335 1.047 0l4.52 2.662V7.48q0-1.15-.57-2.181A4.14 4.14 0 0 0 18.46 3.62q-1.023-.623-2.379-.623-1.19 0-2.07.503L9.54 6.09a.53.53 0 0 0-.238.455v2.062z" fill="url(#emp-fx)"/></g></g><rect x="13" y="13" width="102" height="102" rx="25" stroke="url(#emp-bd)" stroke-width="2.2"/></svg></div>
+          <h3>agy-Claude/Codex 实时协作面板</h3>
+          <p>在设置顶部切换 Claude Code / Codex 引擎，各自独立保存模型、推理强度与权限模式；Antigravity 派发的任务会在这里实时流式展示思考与每一步工具调用。</p>
         </div>
       `;
     }
@@ -870,7 +1084,7 @@ function renderTimeline() {
       : '';
     promptCard.innerHTML = `
       <div class="prompt-head">
-        <span>${run.source === 'antigravity' ? '🤖 Antigravity 派发任务单' : '👤 你的指令'}${run.resumeFrom ? ` · 续聊 ${escapeHtml(run.resumeFrom.slice(0, 8))}` : ''}</span>
+        <span class="prompt-head-title">${run.source === 'antigravity' ? `${ANTIGRAVITY_ICON_SVG}<span>Antigravity 派发任务单</span>` : '👤 你的指令'}${run.resumeFrom ? ` · 续聊 ${escapeHtml(run.resumeFrom.slice(0, 8))}` : ''}</span>
         <span>${formatTime(run.createdAt)}</span>
       </div>
       <div class="prompt-body ${state.promptExpanded || !isLong ? 'expanded' : ''}">${escapeHtml(run.prompt)}</div>
@@ -1119,6 +1333,7 @@ function renderTimeline() {
 }
 
 function renderAll() {
+  renderEngineChrome();
   updateLiveClock();
   renderControls();
   renderHistoryDrawer();
@@ -1131,16 +1346,47 @@ function renderAll() {
 }
 
 // ---------------------------------------------------------------------------
-// Actions, Uploads, Workspace Context, Slash Skills & Polling
+// Engine switching, Actions, Uploads, Workspace Context, Slash Skills & Polling
 // ---------------------------------------------------------------------------
+
+async function switchProvider(nextProvider, { focusRunId = null, silent = false } = {}) {
+  const target = PROVIDERS[nextProvider] ? nextProvider : 'claude';
+  if (state.switchingProvider) return;
+  if (!focusRunId && target === state.activeProvider) return;
+
+  state.switchingProvider = true;
+  renderEngineChrome();
+  try {
+    const saved = await callServer('app_save_config', { activeProvider: target });
+    applyConfigResponse(saved);
+
+    const runId = focusRunId || state.latestRunIds?.[target] || null;
+    state.isNewDraft = !runId;
+    state.activeRun = null;
+    state.selectedRunId = runId;
+    state.filesExpanded = false;
+    state.filesExpandedRunId = null;
+    if (runId) {
+      const payload = await callServer('app_get_state', { selectedRunId: runId });
+      applyPayload(payload);
+    } else {
+      renderAll();
+    }
+    await refreshSkills(false);
+    if (!silent) {
+      showToast(target === 'codex' ? '已切换至 Codex' : '已切换至 Claude Code');
+    }
+  } catch (err) {
+    showToast('切换引擎失败: ' + (err?.message || err));
+  } finally {
+    state.switchingProvider = false;
+    renderEngineChrome();
+  }
+}
 
 async function updateConfig(patch) {
   const res = await callServer('app_save_config', patch);
-  if (res?.config) state.config = res.config;
-  if (Array.isArray(res?.skills)) state.skills = res.skills;
-  if (typeof res?.revision === 'number') state.revision = res.revision;
-  renderControls();
-  if (state.openPopover === 'slash') renderSlashList();
+  applyConfigResponse(res);
 }
 
 let suppressOutsideClickUntil = 0;
@@ -1149,12 +1395,13 @@ const effortSlider = createEffortSlider({
   rowEl: els.effortRow,
   containerEl: els.effortSliderWrap,
   valueEl: els.effortLabelText,
-  levels: EFFORTS,
+  levels: CLAUDE_EFFORTS,
+  theme: 'claude',
   onSelect: async (item) => {
     state.config.effort = item.id;
     els.selectedEffortText.textContent = item.label;
     await updateConfig({ effort: item.id });
-    showToast(`思考强度: ${item.label} (${item.id})`);
+    showToast(`${providerDef().effortToast}: ${item.label} (${item.id})`);
   },
   onDragEnd: () => {
     suppressOutsideClickUntil = Date.now() + 180;
@@ -1385,6 +1632,7 @@ const SKILL_SOURCE_LABELS = {
   project: '项目',
   user: '用户',
   plugin: '插件',
+  system: '系统',
   builtin: '内置',
 };
 
@@ -1421,7 +1669,10 @@ function renderSlashList() {
   if (state.slashActiveIdx >= items.length) {
     state.slashActiveIdx = Math.max(0, items.length - 1);
   }
-  els.slashHeaderTitle.textContent = state.slashQuery ? `可用 Skill · /${state.slashQuery}` : '可用 Skill';
+  const prefix = state.slashPrefix || '/';
+  els.slashHeaderTitle.textContent = state.slashQuery
+    ? `可用 Skill · ${prefix}${state.slashQuery}`
+    : `可用 Skill · ${providerDef().label}`;
 
   if (items.length === 0) {
     els.slashList.innerHTML = `<div class="popover-empty">没有匹配的 Skill</div>`;
@@ -1461,7 +1712,11 @@ function renderSlashList() {
 
 async function refreshSkills(showNotice = false) {
   try {
-    const res = await callServer('app_list_skills', { cwd: getExplicitCwdArg(), refresh: showNotice });
+    const res = await callServer('app_list_skills', {
+      cwd: getExplicitCwdArg(),
+      provider: state.activeProvider,
+      refresh: showNotice,
+    });
     if (Array.isArray(res?.skills)) {
       state.skills = res.skills;
       if (state.openPopover === 'slash') renderSlashList();
@@ -1511,11 +1766,12 @@ function detectSlashToken() {
   const pos = el.selectionStart ?? el.value.length;
   if (el.selectionEnd !== pos) return null;
   const before = el.value.slice(0, pos);
-  const m = before.match(/(^|\s)(\/[^\s/]*)$/);
+  // Codex skills use `$name`, while prompts/slash commands use `/name`; accept both.
+  const m = before.match(/(^|\s)([\/$][^\s\/$]*)$/);
   if (!m) return null;
   const token = m[2];
   const start = pos - token.length;
-  return { start, end: pos, query: token.slice(1) };
+  return { start, end: pos, query: token.slice(1), prefix: token[0] };
 }
 
 function detectAtToken() {
@@ -1536,6 +1792,7 @@ function syncInlineTriggers() {
     const queryChanged = state.slashQuery !== slash.query;
     state.slashQuery = slash.query;
     state.slashRange = { start: slash.start, end: slash.end };
+    state.slashPrefix = slash.prefix || '/';
     state.slashTriggeredByTyping = true;
     if (queryChanged) state.slashActiveIdx = 0;
 
@@ -1615,6 +1872,7 @@ async function submitPrompt() {
 
   try {
     const payload = await callServer('app_start_run', {
+      provider: state.activeProvider,
       prompt: text,
       cwd: getExplicitCwdArg(),
       resumeSessionId,
@@ -1642,6 +1900,7 @@ async function pollOnce() {
       selectedRunId: state.isNewDraft ? undefined : state.selectedRunId || undefined,
       knownRevision: state.revision,
       knownCwd: getEffectiveCwd() || undefined,
+      knownProvider: state.activeProvider,
     });
     applyPayload(payload, { autoFocusLatest: true });
   } catch {
@@ -1659,6 +1918,16 @@ function schedulePoll(ms) {
 }
 
 // UI event bindings
+els.btnEngineClaude.addEventListener('click', (e) => {
+  e.stopPropagation();
+  switchProvider('claude');
+});
+
+els.btnEngineCodex.addEventListener('click', (e) => {
+  e.stopPropagation();
+  switchProvider('codex');
+});
+
 els.btnHistory.addEventListener('click', (e) => {
   e.stopPropagation();
   closePopovers();
@@ -1723,12 +1992,8 @@ async function pickDirectory() {
       { timeout: 300000 }
     );
     if (!res || res.canceled) return;
-    if (res.config) state.config = res.config;
-    if (Array.isArray(res.skills)) state.skills = res.skills;
-    if (typeof res.revision === 'number') state.revision = res.revision;
+    applyConfigResponse(res);
     els.cwdInput.value = getEffectiveCwd();
-    renderControls();
-    if (state.openPopover === 'slash') renderSlashList();
     showToast('已切换工作目录');
   } catch (err) {
     showToast('选择文件夹失败: ' + (err?.message || err));
@@ -1789,9 +2054,9 @@ els.btnModePicker.addEventListener('click', (e) => {
 
 els.btnReloadModels.addEventListener('click', async (e) => {
   e.stopPropagation();
-  const payload = await callServer('app_reload_models', {});
+  const payload = await callServer('app_reload_models', { provider: state.activeProvider });
   applyPayload(payload);
-  showToast('已重新读取本地模型列表');
+  showToast(`已重新读取 ${providerDef().label} 模型列表`);
 });
 
 els.btnExtra.addEventListener('click', (e) => {
@@ -1870,6 +2135,7 @@ els.btnSlash.addEventListener('click', (e) => {
   state.slashRange = null;
   state.slashTriggeredByTyping = false;
   state.slashActiveIdx = 0;
+  state.slashPrefix = '/';
   togglePopover('slash');
   renderSlashList();
   refreshSkills(false);
@@ -2012,7 +2278,7 @@ document.addEventListener('click', (e) => {
 async function boot() {
   if (!reusedBridge?.app) {
     await app.connect();
-    window.__AGY_CLAUDE_HOST_BRIDGE__ = { app, hostContext: app.getHostContext?.() || null };
+    window.__AGY_CLAUDE_CODEX_HOST_BRIDGE__ = { app, hostContext: app.getHostContext?.() || null };
   }
   const ctx = app.getHostContext?.() || reusedBridge?.hostContext;
   if (ctx?.theme) applyDocumentTheme(ctx.theme);
@@ -2021,14 +2287,28 @@ async function boot() {
   try {
     const initial = await callServer('app_get_state', {});
     applyPayload(initial, { autoFocusLatest: true });
+
+    // Focus the active engine's own latest run (or its empty state) — never another engine's run.
+    const provider = state.activeProvider;
+    const targetRunId = initial?.latestRunIds?.[provider] || null;
+    if (!targetRunId) {
+      state.isNewDraft = true;
+      state.activeRun = null;
+      state.selectedRunId = null;
+      renderAll();
+    } else if (state.activeRun?.id !== targetRunId) {
+      const focused = await callServer('app_get_state', { selectedRunId: targetRunId });
+      applyPayload(focused);
+    }
   } catch (err) {
     els.liveStatusText.textContent = '初始化失败';
     showToast(err?.message || '连接 MCP Server 失败');
   }
 
+  renderEngineChrome();
   schedulePoll(1000);
   liveClockTimer = setInterval(updateLiveClock, 1000);
-  window.__AGY_CLAUDE_CLEANUP__ = () => {
+  window.__AGY_CLAUDE_CODEX_CLEANUP__ = () => {
     clearTimeout(state.pollTimer);
     clearTimeout(state.contextSearchTimer);
     clearInterval(liveClockTimer);

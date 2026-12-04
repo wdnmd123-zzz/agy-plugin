@@ -1,7 +1,7 @@
-// Animated Claude Orange Spark Effort Slider (inspired by agy-capsule, MIT).
+// Animated dual-theme Spark Effort Slider (inspired by agy-capsule, MIT).
 // Features: continuous braking physics, draggable capsule thumb with center notch,
-// cohesive Claude warm orange palette, drifting four-point star/ember spark canvas,
-// text flip rise, and max-tier halo bloom.
+// switchable Claude warm-orange / Codex light-blue palettes, drifting four-point star/ember
+// spark canvas, text flip rise, max-tier halo bloom, and per-model dynamic reasoning levels.
 
 const TRACK_HEIGHT = 28;
 const KNOB_RADIUS = 14;
@@ -23,14 +23,25 @@ const MOTION_REDUCED = Object.freeze({
   velEps: 1e6,
 });
 
-const CLAUDE_ORANGE = Object.freeze({
-  stops: ['#3a1d10', '#843b1c', '#bc5a2e', '#e07b53'],
-  accent: '#e07b53',
-  accentLow: '#b59385',
-  accentMax: '#f4a37f',
-  core: [224, 123, 83],
-  glow: [255, 226, 206],
-  speedMul: 1.0,
+const THEMES = Object.freeze({
+  claude: Object.freeze({
+    stops: ['#3a1d10', '#843b1c', '#bc5a2e', '#e07b53'],
+    accent: '#e07b53',
+    accentLow: '#b59385',
+    accentMax: '#f4a37f',
+    core: [224, 123, 83],
+    glow: [255, 226, 206],
+    speedMul: 1.0,
+  }),
+  codex: Object.freeze({
+    stops: ['#0c354d', '#0369a1', '#0ea5e9', '#38bdf8'],
+    accent: '#38bdf8',
+    accentLow: '#7fa8be',
+    accentMax: '#7dd3fc',
+    core: [56, 189, 248],
+    glow: [204, 240, 255],
+    speedMul: 1.0,
+  }),
 });
 
 function clamp01(v) {
@@ -128,12 +139,11 @@ function drawGlassSheen(ctx, w, h, coreRgb, strength = 0.56) {
   ctx.fillRect(0, h * 0.68, w, h * 0.32);
 }
 
-function paintSpark(ctx, w, h, progress, flow, clock, energy) {
+function paintSpark(ctx, w, h, progress, flow, clock, energy, pal) {
   const e = clamp01(energy);
   ctx.clearRect(0, 0, w, h);
   if (e <= 0 || w <= 0) return;
 
-  const pal = CLAUDE_ORANGE;
   ctx.globalAlpha = 0.35 + 0.65 * progress;
   fillBaseGradient(ctx, w, h, pal.stops, flow * 0.5, 0.02);
 
@@ -228,10 +238,13 @@ export function createEffortSlider({
   containerEl,
   valueEl,
   levels,
+  theme = 'claude',
   onSelect,
   onDragEnd,
 }) {
-  const count = levels.length;
+  let levelsArr = Array.isArray(levels) ? levels.filter((l) => l && l.id).slice() : [];
+  let count = levelsArr.length;
+  let palette = THEMES[theme] || THEMES.claude;
   const pctFor = (idx) => (count <= 1 ? 0 : Math.max(0, Math.min(count - 1, idx)) / (count - 1));
   const idxForPct = (pct) => (count <= 1 ? 0 : Math.max(0, Math.min(count - 1, Math.round(clamp01(pct) * (count - 1)))));
   const offsetCssFor = (pct) => `calc(${KNOB_RADIUS}px + (100% - ${KNOB_RADIUS * 2}px) * ${clamp01(pct)})`;
@@ -240,7 +253,7 @@ export function createEffortSlider({
   const rootEl = document.createElement('div');
   rootEl.className = 'ces-root';
   rootEl.setAttribute('role', 'slider');
-  rootEl.setAttribute('aria-label', '思考强度');
+  rootEl.setAttribute('aria-label', '推理强度');
   rootEl.setAttribute('tabindex', '0');
   rootEl.setAttribute('aria-valuemin', '0');
   rootEl.setAttribute('aria-valuemax', String(Math.max(0, count - 1)));
@@ -253,7 +266,7 @@ export function createEffortSlider({
   trackEl.appendChild(fillEl);
 
   const canvasEl = document.createElement('canvas');
-  canvasEl.className = 'ces-claude-canvas';
+  canvasEl.className = 'ces-spark-canvas';
   canvasEl.width = 280;
   canvasEl.height = TRACK_HEIGHT;
   trackEl.appendChild(canvasEl);
@@ -261,14 +274,20 @@ export function createEffortSlider({
   const ticksEl = document.createElement('div');
   ticksEl.className = 'ces-ticks';
   const tickNodes = [];
-  for (let i = 0; i < count; i++) {
-    const t = document.createElement('span');
-    t.className = 'ces-tick';
-    const tp = pctFor(i);
-    t.style.left = offsetCssFor(tp);
-    ticksEl.appendChild(t);
-    tickNodes.push({ el: t, pct: tp });
+  function rebuildTicks() {
+    ticksEl.innerHTML = '';
+    tickNodes.length = 0;
+    for (let i = 0; i < count; i++) {
+      const t = document.createElement('span');
+      t.className = 'ces-tick';
+      const tp = pctFor(i);
+      t.style.left = offsetCssFor(tp);
+      ticksEl.appendChild(t);
+      tickNodes.push({ el: t, pct: tp });
+    }
+    rootEl.setAttribute('aria-valuemax', String(Math.max(0, count - 1)));
   }
+  rebuildTicks();
   trackEl.appendChild(ticksEl);
 
   const knobEl = document.createElement('div');
@@ -326,23 +345,23 @@ export function createEffortSlider({
   }
 
   function fillBgFor(p) {
-    const [r, g, b] = CLAUDE_ORANGE.core;
+    const [r, g, b] = palette.core;
     if (p <= 0.05) return `rgba(${r}, ${g}, ${b}, 0.22)`;
-    const cMid = CLAUDE_ORANGE.accent;
-    const cEnd = CLAUDE_ORANGE.stops[2];
+    const cMid = palette.accent;
+    const cEnd = palette.stops[2];
     const endHex = p <= 0.5 ? mixHex('#71717a', cMid, p / 0.5) : mixHex(cMid, cEnd, (p - 0.5) / 0.5);
     return `linear-gradient(90deg, rgba(${r}, ${g}, ${b}, 0.28) 0%, ${endHex} 100%)`;
   }
 
   function valueColorFor(idx) {
-    if (idx >= count - 1) return CLAUDE_ORANGE.accentMax;
-    if (idx <= 0) return CLAUDE_ORANGE.accentLow;
-    return mixHex(CLAUDE_ORANGE.accentLow, CLAUDE_ORANGE.accentMax, idx / Math.max(1, count - 1));
+    if (idx >= count - 1) return palette.accentMax;
+    if (idx <= 0) return palette.accentLow;
+    return mixHex(palette.accentLow, palette.accentMax, idx / Math.max(1, count - 1));
   }
 
   function triggerMaxBloom() {
     if (prefersReducedMotion() || !valueEl) return;
-    const [r, g, b] = CLAUDE_ORANGE.core;
+    const [r, g, b] = palette.core;
     valueEl.style.setProperty('--ces-glow-color', `rgba(${r}, ${g}, ${b}, 0.92)`);
     replayAnim(valueEl, ['is-glowing'], ['ces-text-bloom', 'ces-glow-flash']);
     clearTimeout(valueEl._glowTimer);
@@ -353,9 +372,9 @@ export function createEffortSlider({
 
   function syncHeader(idx) {
     const safe = Math.max(0, Math.min(count - 1, idx));
-    const item = levels[safe];
+    const item = levelsArr[safe];
     const isMax = safe === count - 1;
-    const accentRgb = CLAUDE_ORANGE.core.join(', ');
+    const accentRgb = palette.core.join(', ');
 
     if (lastShownMax !== null && isMax !== lastShownMax) {
       if (isMax) triggerMaxBloom();
@@ -374,7 +393,7 @@ export function createEffortSlider({
         valueEl.textContent = item.label;
         if (!prefersReducedMotion()) {
           clearTimeout(valueEl._riseTimer);
-          replayAnim(valueEl, ['ces-text-rise'], ['ces-claude-rise']);
+          replayAnim(valueEl, ['ces-text-rise'], ['ces-text-rise-anim']);
           valueEl._riseTimer = setTimeout(() => {
             valueEl.classList.remove('ces-text-rise');
           }, 260);
@@ -406,7 +425,7 @@ export function createEffortSlider({
 
     const speedNorm = Math.max(0.28, Math.min(1, currentEnergy));
     clockTime += dt * 1.2;
-    flowTime += dt * speedNorm * CLAUDE_ORANGE.speedMul * 1.25;
+    flowTime += dt * speedNorm * palette.speedMul * 1.25;
 
     if (!ro) {
       const rect = trackEl.getBoundingClientRect();
@@ -424,7 +443,7 @@ export function createEffortSlider({
     if (canvasEl.height !== pxH) canvasEl.height = pxH;
     ctx2d.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    paintSpark(ctx2d, tw, trackHeight, progress, flowTime * 0.72, clockTime, currentEnergy);
+    paintSpark(ctx2d, tw, trackHeight, progress, flowTime * 0.72, clockTime, currentEnergy, palette);
 
     if (!reduced && visible && currentEnergy > 0) {
       canvasRaf = requestAnimationFrame(stepCanvas);
@@ -446,7 +465,7 @@ export function createEffortSlider({
     const p = clamp01(pct);
     currentPct = p;
     const offset = offsetCssFor(p);
-    const accentRgb = CLAUDE_ORANGE.core.join(', ');
+    const accentRgb = palette.core.join(', ');
 
     rootEl.style.setProperty('--ces-accent-rgb', accentRgb);
     trackEl.style.setProperty('--ces-fill', offset);
@@ -556,7 +575,7 @@ export function createEffortSlider({
 
     if (!cancelled && finalIdx !== officialIdx) {
       officialIdx = finalIdx;
-      onSelect?.(levels[finalIdx], finalIdx);
+      onSelect?.(levelsArr[finalIdx], finalIdx);
     }
 
     motion.target = pctFor(finalIdx);
@@ -632,7 +651,7 @@ export function createEffortSlider({
     if (next === officialIdx) return;
     officialIdx = next;
     snapIdx = next;
-    onSelect?.(levels[next], next);
+    onSelect?.(levelsArr[next], next);
     motion.target = pctFor(next);
     if (prefersReducedMotion()) {
       motion.x = motion.target;
@@ -649,7 +668,7 @@ export function createEffortSlider({
 
   return {
     update({ effortId }) {
-      const nextIdx = levels.findIndex((l) => l.id === effortId);
+      const nextIdx = levelsArr.findIndex((l) => l.id === effortId);
       if (nextIdx !== -1 && !dragging) {
         const changed = nextIdx !== officialIdx;
         officialIdx = nextIdx;
@@ -669,6 +688,58 @@ export function createEffortSlider({
       } else {
         applyVisual(motion.x, shownIdx());
       }
+    },
+    // Swap the spark palette when the active engine changes. Repaints immediately so the
+    // canvas fill and glow match the new engine before the user reopens the popover.
+    setTheme(nextTheme) {
+      palette = THEMES[nextTheme] || THEMES.claude;
+      applyVisual(motion.x, shownIdx());
+    },
+    // Rebuild the tick marks when the selected model exposes a different set of
+    // supported reasoning levels. Returns the effort actually selected: if the
+    // current one is unsupported, it falls back to the model's suggested level
+    // (or the first valid level) so the caller can persist it.
+    setLevels(newLevels, effortId, suggestedEffort) {
+      const clean = Array.isArray(newLevels)
+        ? newLevels.filter((l) => l && l.id).map((l) => ({ id: l.id, label: l.label || l.id }))
+        : [];
+      if (clean.length === 0) return effortId;
+
+      const resolveIdx = (list) => {
+        let idx = list.findIndex((l) => l.id === effortId);
+        if (idx !== -1) return idx;
+        if (suggestedEffort) {
+          idx = list.findIndex((l) => l.id === suggestedEffort);
+          if (idx !== -1) return idx;
+        }
+        return 0;
+      };
+
+      const idx = resolveIdx(clean);
+      const same = clean.length === count && clean.every((l, i) => l.id === levelsArr[i]?.id);
+      const resolvedId = clean[idx]?.id ?? effortId;
+
+      if (!same) {
+        levelsArr = clean;
+        count = levelsArr.length;
+        rebuildTicks();
+        lastShownMax = null;
+      }
+
+      if (!dragging) {
+        officialIdx = idx;
+        snapIdx = null;
+        draftIdx = null;
+        draftPct = null;
+        motion.target = pctFor(idx);
+        motion.x = motion.target;
+        motion.v = 0;
+        stopMotion();
+        applyVisual(motion.x, idx);
+      } else {
+        applyVisual(motion.x, shownIdx());
+      }
+      return resolvedId;
     },
     setVisible(isOpen) {
       visible = Boolean(isOpen);

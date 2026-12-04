@@ -1,5 +1,5 @@
 {
-  "agy-claude-cwd": {
+  "agy-claude-codex-cwd": {
     "enabled": true,
     "SessionStart": [
       {

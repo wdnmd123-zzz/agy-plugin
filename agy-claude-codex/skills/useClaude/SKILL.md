@@ -3,12 +3,15 @@ name: useClaude
 description: >-
   当用户要求由 Antigravity (agy) 负责调研、规划、审查与验收，并把具体编码/执行任务派发给本机 Claude Code 完成时使用
   （包括用户显式调用 /useClaude，或说“你规划，让 Claude 执行”“交给 Claude Code 做”）。
-  优先通过 agy-claude 插件的 MCP 工具派发，自动沿用用户在侧边栏选中的模型、思考强度与权限模式，并让执行过程实时可见。
+  优先通过 agy-Claude/Codex 插件的 MCP 工具派发，自动沿用用户在侧边栏 Claude Code 引擎下选中的模型、思考强度与权限模式，并让执行过程实时可见。
+metadata:
+  logo: logo.svg
 ---
 
 # useClaude — Antigravity 规划验收 + Claude Code 执行协作规范
 
 本 Skill 定义了 **Antigravity (agy) 作为主控规划与验收者、本机 Claude Code 作为执行者** 的标准协作闭环。
+`agy-Claude/Codex` 是一个双引擎插件（Claude Code / Codex），本 Skill 只使用其中的 **Claude Code** 引擎，不会改动 Codex 引擎的配置。
 
 ## 1. 职责分工
 - **Antigravity (agy)**：读代码/查环境、拆解需求、明确修改边界与验收标准、编写结构化任务单、审查产出（`git diff` / 校验 / 测试 / 视觉核验）、决定是否返工。
@@ -22,28 +25,29 @@ description: >-
    - **技术与风格约束**：接口签名、坐标/架构要求、不可改动范围；
    - **验收标准**：明确“做到什么算完成”（语法校验、单测通过、无多余残留文件等）。
 
-## 3. 派发给 Claude Code（优先走 `agy-claude_runner` 插件）
+## 3. 派发给 Claude Code（优先走 `agy-claude-codex_runner` 插件）
 
-当 `agy-claude_runner` MCP Server 可用时，**必须通过插件工具调用**，不要绕过插件直接运行裸 CLI（否则侧边栏看不到实时过程，也不会同步面板设置）：
+当 `agy-claude-codex_runner` MCP Server 可用时，**必须通过插件工具调用**，不要绕过插件直接运行裸 CLI（否则侧边栏看不到实时过程，也不会同步面板设置）：
 
-1. **查看当前面板设置（按需）**：
-   - 调用 `call_mcp_tool(ServerName="agy-claude_runner", ToolName="claude_get_config", Arguments={})` 查看用户当前在 `agy-claude` 侧边栏选中的 `model`、`effort`、`permissionMode` 和 `defaultCwd`。
+1. **查看当前 Claude Code 面板设置（按需）**：
+   - 调用 `call_mcp_tool(ServerName="agy-claude-codex_runner", ToolName="claude_get_config", Arguments={})` 查看用户在 `agy-Claude/Codex` 侧边栏 **Claude Code 引擎**下选中的 `model`、`effort`、`permissionMode` 和 `defaultCwd`。
 2. **启动任务**：
-   - 调用 `call_mcp_tool(ServerName="agy-claude_runner", ToolName="claude_start_task", Arguments={...})`：
+   - 调用 `call_mcp_tool(ServerName="agy-claude-codex_runner", ToolName="claude_start_task", Arguments={...})`：
      - `prompt`：完整的结构化任务单；
      - `title`：简洁中文标题（用于侧边栏历史列表展示）；
      - `cwd`：目标项目/工作区绝对路径；
      - `resumeSessionId`：仅返工或续聊时传入上一次的 `sessionId`；
-     - **不要主动传 `model` / `effort` / `permissionMode`**，除非用户本次明确口头要求临时覆盖——这样会自动沿用用户在 `agy-claude` 侧边栏里的实时选择。
+     - **不要主动传 `model` / `effort` / `permissionMode`**，除非用户本次明确口头要求临时覆盖——这样会自动沿用用户在 Claude Code 引擎下的实时选择。
+   - `claude_start_task` 会自动把侧边栏切到 Claude Code 引擎，便于用户立刻看到执行过程。
 3. **聚焦侧边栏（让用户实时可见）**：
-   - 拿到 `runId` 后，顺手调用一次 `open_claude_panel(runId=runId)` 打开或聚焦右侧 `agy-claude` 面板，让用户实时看到思考过程、工具调用卡片和文件改动。
+   - 拿到 `runId` 后，顺手调用一次 `open_panel(provider="claude", runId=runId)` 打开或聚焦右侧 `agy-Claude/Codex` 面板，让用户实时看到思考过程、工具调用卡片和文件改动。
 4. **等待完成（防超时分段等待）**：
    - 循环调用 `claude_wait_task(runId=runId, timeoutSec=45)`。
    - 若返回 `status === "running"`，用 1 句中文简报当前进度（如轮次、最新执行的工具）后继续调用 `claude_wait_task`，直到状态变为 `completed`、`failed` 或 `stopped`。
    - 如用户要求中止，调用 `claude_stop_task(runId=runId)`。
 
-### 兜底方案（仅当 `agy-claude_runner` 不可用时）
-若当前会话未加载 `agy-claude_runner`，回退至本机 CLI：
+### 兜底方案（仅当 `agy-claude-codex_runner` 不可用时）
+若当前会话未加载 `agy-claude-codex_runner`，回退至本机 CLI：
 - 在 Windows PowerShell 中务必先设置 UTF-8 编码避免中文乱码：
   ```powershell
   [Console]::InputEncoding = [System.Text.Encoding]::UTF8
@@ -63,4 +67,4 @@ Claude Code 返回 `completed` 后，**不能直接轻信其口头汇报**，agy
 验收全部通过后，简明汇报：
 - 改动的文件清单（附可点击 `file://` 链接）；
 - 本次验收做了哪些检查及结果；
-- 关键执行信息（所用模型、轮次、耗时及可续聊的 `sessionId`）。
+- 关键执行信息（所用引擎、模型、轮次、耗时及可续聊的 `sessionId`）。

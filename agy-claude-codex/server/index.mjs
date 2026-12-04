@@ -14,11 +14,26 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import {
+  CLAUDE_VALID_EFFORTS,
+  CLAUDE_VALID_MODES,
+  createClaudeProvider,
+  findClaudeExecutable,
+  readClaudeUserSettings,
+} from './providers/claude.mjs';
+import {
+  CODEX_VALID_EFFORTS,
+  CODEX_VALID_MODES,
+  createCodexProvider,
+  findCodexExecutable,
+  readCodexUserSettings,
+} from './providers/codex.mjs';
+
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const PLUGIN_ROOT = path.resolve(__dirname, '..');
 
-const APP_URI = 'ui://agy-claude/app.html';
+const APP_URI = 'ui://agy-claude-codex/app.html';
 const APP_MIME = 'text/html;profile=mcp-app';
 
 function parseArg(prefix, fallback) {
@@ -31,107 +46,172 @@ const RUNS_DIR = path.join(DATA_DIR, 'runs');
 const UPLOADS_DIR = path.join(DATA_DIR, 'uploads');
 const CONFIG_FILE = path.join(DATA_DIR, 'config.json');
 const CONVERSATION_CWDS_FILE = path.join(DATA_DIR, 'conversation-cwds.json');
-const UI_HTML_PATH = process.env.CLAUDE_CODE_APP_HTML || path.join(PLUGIN_ROOT, 'ui', 'dist', 'app.html');
+const UI_HTML_PATH =
+  process.env.AGY_CLAUDE_CODEX_APP_HTML || path.join(PLUGIN_ROOT, 'ui', 'dist', 'app.html');
 
 fs.mkdirSync(RUNS_DIR, { recursive: true });
 fs.mkdirSync(UPLOADS_DIR, { recursive: true });
 
-// ---------------------------------------------------------------------------
-// Claude Code CLI & ~/.claude/settings.json discovery (never reads secrets)
-// ---------------------------------------------------------------------------
+const PROVIDER_IDS = ['claude', 'codex'];
+const PROVIDER_META = {
+  claude: {
+    label: 'Claude Code',
+    validEfforts: CLAUDE_VALID_EFFORTS,
+    validModes: CLAUDE_VALID_MODES,
+    defaultEffort: 'high',
+    defaultMode: 'auto',
+    findExecutable: findClaudeExecutable,
+    readUserSettings: readClaudeUserSettings,
+  },
+  codex: {
+    label: 'Codex',
+    validEfforts: CODEX_VALID_EFFORTS,
+    validModes: CODEX_VALID_MODES,
+    defaultEffort: 'high',
+    defaultMode: 'workspace-write',
+    findExecutable: findCodexExecutable,
+    readUserSettings: readCodexUserSettings,
+  },
+};
 
-function findClaudeExecutable() {
-  const candidates = [];
-  if (process.platform === 'win32') {
-    candidates.push(
-      path.join(path.dirname(process.execPath), 'node_modules', '@anthropic-ai', 'claude-code', 'bin', 'claude.exe'),
-      'C:\\Program Files\\nodejs\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe',
-      path.join(process.env.APPDATA || '', 'npm', 'node_modules', '@anthropic-ai', 'claude-code', 'bin', 'claude.exe')
-    );
-  }
-  for (const c of candidates) {
-    if (c && fs.existsSync(c)) {
-      return { command: c, useShell: false };
-    }
-  }
-  return { command: 'claude', useShell: process.platform === 'win32' };
+function isProviderId(value) {
+  return value === 'claude' || value === 'codex';
 }
 
-function readClaudeUserSettings() {
-  const settingsPath = path.join(os.homedir(), '.claude', 'settings.json');
-  const fallbackModels = [
-    { model: 'sonnet', label: 'Sonnet (Default)', description: 'Claude Code default model' },
-    { model: 'opus', label: 'Opus', description: 'Most capable model alias' },
-    { model: 'haiku', label: 'Haiku', description: 'Fast lightweight model alias' },
-  ];
+// ---------------------------------------------------------------------------
+// Shared run-store primitives (injected into both providers)
+// ---------------------------------------------------------------------------
 
+/** @type {Map<string, any>} */
+const runs = new Map();
+/** @type {Map<string, import('node:child_process').ChildProcess>} */
+const activeChildren = new Map();
+/** @type {Map<string, Set<Function>>} */
+const finishWaiters = new Map();
+/** @type {Map<string, NodeJS.Timeout>} */
+const saveTimers = new Map();
+
+let globalRevision = 1;
+let latestRunId = null;
+
+function bumpRevision(run) {
+  globalRevision += 1;
+  if (run) run.revision = globalRevision;
+}
+
+function truncateText(text, maxLen = 4000) {
+  if (typeof text !== 'string') return '';
+  if (text.length <= maxLen) return text;
+  return text.slice(0, maxLen) + `\n... [已截断，共 ${text.length} 字符]`;
+}
+
+function persistRunNow(run) {
+  const existing = saveTimers.get(run.id);
+  if (existing) {
+    clearTimeout(existing);
+    saveTimers.delete(run.id);
+  }
   try {
-    if (!fs.existsSync(settingsPath)) {
-      return { availableModels: fallbackModels, defaultModel: 'sonnet', defaultEffort: 'high', settingsFound: false };
-    }
-    const raw = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
-    const modelSettings = raw.modelSettings || {};
-    const options = Array.isArray(raw.modelPicker?.options) ? raw.modelPicker.options : [];
-    const seen = new Set();
-    const availableModels = [];
-
-    const addModel = (modelId, label, description) => {
-      if (!modelId || seen.has(modelId)) return;
-      seen.add(modelId);
-      const baseKey = modelId.replace(/\[[^\]]+\]$/, '');
-      const eff = modelSettings[modelId]?.effortLevel || modelSettings[baseKey]?.effortLevel || null;
-      availableModels.push({
-        model: modelId,
-        label: label || modelId,
-        description: description || '',
-        suggestedEffort: eff,
-      });
-    };
-
-    const envDefault =
-      raw.env?.ANTHROPIC_DEFAULT_SONNET_MODEL ||
-      raw.env?.ANTHROPIC_DEFAULT_OPUS_MODEL ||
-      raw.env?.ANTHROPIC_MODEL ||
-      '';
-
-    if (envDefault) {
-      const match = options.find((o) => o?.model === envDefault);
-      addModel(envDefault, match?.label || envDefault, match?.description || 'Default in ~/.claude/settings.json');
-    }
-
-    for (const opt of options) {
-      if (opt && typeof opt.model === 'string') {
-        addModel(opt.model, opt.label, opt.description);
-      }
-    }
-
-    if (availableModels.length === 0) {
-      return { availableModels: fallbackModels, defaultModel: raw.model || 'sonnet', defaultEffort: raw.effortLevel || 'high', settingsFound: true };
-    }
-
-    const defaultModel = envDefault || availableModels[0].model;
-    const baseKey = defaultModel.replace(/\[[^\]]+\]$/, '');
-    const defaultEffort =
-      modelSettings[defaultModel]?.effortLevel ||
-      modelSettings[baseKey]?.effortLevel ||
-      raw.effortLevel ||
-      'high';
-
-    return { availableModels, defaultModel, defaultEffort, settingsFound: true };
+    const file = path.join(RUNS_DIR, `${run.id}.json`);
+    const snapshot = { ...run, _streamBlocks: undefined, _configWarnings: undefined };
+    fs.writeFileSync(file, JSON.stringify(snapshot, null, 2), 'utf8');
   } catch {
-    return { availableModels: fallbackModels, defaultModel: 'sonnet', defaultEffort: 'high', settingsFound: false };
+    // ignore disk errors
   }
 }
 
-const VALID_EFFORTS = new Set(['low', 'medium', 'high', 'xhigh', 'max']);
-const VALID_MODES = new Set(['auto', 'acceptEdits', 'plan', 'manual', 'dontAsk', 'bypassPermissions']);
+function schedulePersistRun(run) {
+  if (saveTimers.has(run.id)) return;
+  const t = setTimeout(() => {
+    saveTimers.delete(run.id);
+    persistRunNow(run);
+  }, 800);
+  saveTimers.set(run.id, t);
+}
 
-let discoveredSettings = readClaudeUserSettings();
+function pushEvent(run, ev) {
+  const seq = (run.events.length ? run.events[run.events.length - 1].seq : 0) + 1;
+  const item = { seq, ts: Date.now(), ...ev };
+  run.events.push(item);
+  bumpRevision(run);
+  schedulePersistRun(run);
+  return item;
+}
+
+function onRevision() {
+  globalRevision += 1;
+}
+
+const providerInstances = {
+  claude: createClaudeProvider({
+    pushEvent,
+    bumpRevision,
+    schedulePersistRun,
+    onRevision,
+  }),
+  codex: createCodexProvider({
+    pushEvent,
+    bumpRevision,
+    schedulePersistRun,
+  }),
+};
+
+function providerFor(id) {
+  return providerInstances[isProviderId(id) ? id : 'claude'];
+}
+
+function providerMeta(id) {
+  return PROVIDER_META[isProviderId(id) ? id : 'claude'];
+}
+
+// ---------------------------------------------------------------------------
+// User-settings discovery per provider
+// ---------------------------------------------------------------------------
+
+const discoveredSettings = {
+  claude: readClaudeUserSettings(),
+  codex: readCodexUserSettings(),
+};
+
+function reloadDiscoveredSettings(providerId = null) {
+  const ids = providerId && isProviderId(providerId) ? [providerId] : PROVIDER_IDS;
+  for (const id of ids) {
+    discoveredSettings[id] = PROVIDER_META[id].readUserSettings();
+  }
+}
 
 function isPluginInternalDir(p) {
   if (!p) return true;
   const norm = path.resolve(p).toLowerCase();
   return norm.includes(path.join('.gemini', 'config', 'plugins').toLowerCase());
+}
+
+// ---------------------------------------------------------------------------
+// Persistent config: activeProvider + independent per-provider selections
+// ---------------------------------------------------------------------------
+
+function defaultProviderConfig(providerId) {
+  const meta = PROVIDER_META[providerId];
+  const settings = discoveredSettings[providerId];
+  return {
+    model:
+      typeof settings.defaultModel === 'string' && settings.defaultModel.trim()
+        ? settings.defaultModel.trim()
+        : '',
+    effort: meta.validEfforts.has(settings.defaultEffort) ? settings.defaultEffort : meta.defaultEffort,
+    permissionMode: meta.defaultMode,
+  };
+}
+
+function normalizeProviderConfig(providerId, saved) {
+  const meta = PROVIDER_META[providerId];
+  const fallback = defaultProviderConfig(providerId);
+  const raw = saved && typeof saved === 'object' ? saved : {};
+  return {
+    model: typeof raw.model === 'string' && raw.model.trim() ? raw.model.trim() : fallback.model,
+    effort: meta.validEfforts.has(raw.effort) ? raw.effort : fallback.effort,
+    permissionMode: meta.validModes.has(raw.permissionMode) ? raw.permissionMode : fallback.permissionMode,
+  };
 }
 
 function loadConfig() {
@@ -145,33 +225,68 @@ function loadConfig() {
   }
   const savedCwd = typeof saved.defaultCwd === 'string' ? saved.defaultCwd.trim() : '';
   const validSavedCwd = savedCwd && fs.existsSync(savedCwd) && !isPluginInternalDir(savedCwd) ? savedCwd : '';
+
+  const activeProvider = isProviderId(saved.activeProvider) ? saved.activeProvider : 'claude';
+  const providers = {};
+  for (const id of PROVIDER_IDS) {
+    providers[id] = normalizeProviderConfig(id, saved.providers?.[id]);
+  }
+
   return {
-    model: typeof saved.model === 'string' && saved.model.trim() ? saved.model.trim() : discoveredSettings.defaultModel,
-    effort: VALID_EFFORTS.has(saved.effort) ? saved.effort : discoveredSettings.defaultEffort,
-    permissionMode: VALID_MODES.has(saved.permissionMode) ? saved.permissionMode : 'auto',
+    activeProvider,
     defaultCwd: validSavedCwd || os.homedir(),
     followConversationCwd: saved.followConversationCwd !== false,
+    providers,
   };
 }
 
 let currentConfig = loadConfig();
 
-function saveConfig(patch) {
-  const next = { ...currentConfig };
-  if (typeof patch.model === 'string' && patch.model.trim()) next.model = patch.model.trim();
-  if (typeof patch.effort === 'string' && VALID_EFFORTS.has(patch.effort)) next.effort = patch.effort;
-  if (typeof patch.permissionMode === 'string' && VALID_MODES.has(patch.permissionMode)) {
-    next.permissionMode = patch.permissionMode;
+function persistConfig() {
+  fs.writeFileSync(CONFIG_FILE, JSON.stringify(currentConfig, null, 2), 'utf8');
+}
+
+function saveConfig(patch = {}) {
+  const next = {
+    ...currentConfig,
+    providers: {
+      claude: { ...currentConfig.providers.claude },
+      codex: { ...currentConfig.providers.codex },
+    },
+  };
+
+  // Which provider's model/effort/permissionMode does this patch target?
+  const targetProvider = isProviderId(patch.provider)
+    ? patch.provider
+    : isProviderId(patch.activeProvider)
+    ? patch.activeProvider
+    : currentConfig.activeProvider;
+  const meta = PROVIDER_META[targetProvider];
+  const providerCfg = next.providers[targetProvider];
+
+  if (typeof patch.model === 'string' && patch.model.trim()) providerCfg.model = patch.model.trim();
+  if (typeof patch.effort === 'string' && meta.validEfforts.has(patch.effort)) providerCfg.effort = patch.effort;
+  if (typeof patch.permissionMode === 'string' && meta.validModes.has(patch.permissionMode)) {
+    providerCfg.permissionMode = patch.permissionMode;
   }
+
   if (typeof patch.defaultCwd === 'string' && patch.defaultCwd.trim()) {
     next.defaultCwd = patch.defaultCwd.trim();
   }
   if (typeof patch.followConversationCwd === 'boolean') {
     next.followConversationCwd = patch.followConversationCwd;
   }
+  if (isProviderId(patch.activeProvider)) {
+    next.activeProvider = patch.activeProvider;
+  }
+
   currentConfig = next;
-  fs.writeFileSync(CONFIG_FILE, JSON.stringify(currentConfig, null, 2), 'utf8');
+  persistConfig();
   return currentConfig;
+}
+
+function activeProviderConfig() {
+  return currentConfig.providers[currentConfig.activeProvider];
 }
 
 // ---------------------------------------------------------------------------
@@ -260,8 +375,16 @@ function resolveConfigForConversation(convId) {
   }
 
   const effectiveCwd = follow && conversationCwd ? conversationCwd : currentConfig.defaultCwd;
+  const activeProvider = currentConfig.activeProvider;
+  const active = currentConfig.providers[activeProvider];
   return {
-    ...currentConfig,
+    activeProvider,
+    model: active.model,
+    effort: active.effort,
+    permissionMode: active.permissionMode,
+    providers: currentConfig.providers,
+    defaultCwd: currentConfig.defaultCwd,
+    followConversationCwd: currentConfig.followConversationCwd,
     effectiveCwd,
     conversationCwd: conversationCwd || '',
     cwdSource,
@@ -399,7 +522,7 @@ async function pickDirectoryNative(initialDir) {
 }
 
 // ---------------------------------------------------------------------------
-// Skills discovery, workspace context indexing & local file uploads
+// Workspace context indexing & local file uploads
 // ---------------------------------------------------------------------------
 
 const MAX_UPLOAD_BYTES = 15 * 1024 * 1024; // 15 MiB per file
@@ -425,351 +548,7 @@ const IGNORED_DIRS = new Set([
   'bin',
   'obj',
 ]);
-
-function parseFrontmatter(content) {
-  const result = {};
-  if (typeof content !== 'string') return result;
-  const match = content.match(/^---\r?\n([\s\S]*?)\r?\n---/);
-  if (!match) return result;
-  const lines = match[1].split(/\r?\n/);
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    const kv = line.match(/^([A-Za-z0-9_-]+):\s*(.*)$/);
-    if (!kv) continue;
-    const key = kv[1];
-    let val = kv[2].trim();
-    if (val === '>' || val === '>-' || val === '|' || val === '|-') {
-      const chunks = [];
-      for (let j = i + 1; j < lines.length; j++) {
-        if (/^[ \t]+/.test(lines[j])) {
-          chunks.push(lines[j].trim());
-          i = j;
-        } else if (lines[j].trim() === '') {
-          chunks.push('');
-          i = j;
-        } else {
-          break;
-        }
-      }
-      val = chunks.join(val.startsWith('|') ? '\n' : ' ').trim();
-    } else if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
-      val = val.slice(1, -1);
-    }
-    result[key] = val;
-  }
-  return result;
-}
-
-function extractFirstHeadingOrParagraph(content) {
-  if (typeof content !== 'string') return '';
-  const body = content.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, '').trim();
-  const lines = body.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-  for (const l of lines) {
-    if (l.startsWith('#')) {
-      return l.replace(/^#+\s*/, '').trim();
-    }
-    return l.slice(0, 140);
-  }
-  return '';
-}
-
-function scanSkillsDir(dirPath, source, seen, out) {
-  if (!dirPath || !fs.existsSync(dirPath)) return;
-  let entries;
-  try {
-    entries = fs.readdirSync(dirPath, { withFileTypes: true });
-  } catch {
-    return;
-  }
-  for (const ent of entries) {
-    if (!ent.isDirectory() && !ent.isSymbolicLink()) continue;
-    const skillDir = path.join(dirPath, ent.name);
-    const skillFile = path.join(skillDir, 'SKILL.md');
-    if (!fs.existsSync(skillFile)) continue;
-    try {
-      const content = fs.readFileSync(skillFile, 'utf8');
-      const fm = parseFrontmatter(content);
-      if (String(fm['user-invocable'] || '').toLowerCase() === 'false') continue;
-      const name = (fm.name || ent.name).trim();
-      if (!name || seen.has(name)) continue;
-      seen.add(name);
-      const description = (fm.description || extractFirstHeadingOrParagraph(content) || '').replace(/\s+/g, ' ').trim();
-      out.push({
-        name,
-        command: `/${name}`,
-        description: truncateText(description, 160),
-        source,
-        filePath: skillFile,
-      });
-    } catch {
-      // skip unreadable skill
-    }
-  }
-}
-
-function scanCommandsDir(baseDir, source, seen, out, prefix = '') {
-  if (!baseDir || !fs.existsSync(baseDir)) return;
-  let entries;
-  try {
-    entries = fs.readdirSync(baseDir, { withFileTypes: true });
-  } catch {
-    return;
-  }
-  for (const ent of entries) {
-    const full = path.join(baseDir, ent.name);
-    if (ent.isDirectory()) {
-      const nextPrefix = prefix ? `${prefix}:${ent.name}` : ent.name;
-      scanCommandsDir(full, source, seen, out, nextPrefix);
-    } else if (ent.isFile() && ent.name.toLowerCase().endsWith('.md')) {
-      const stem = ent.name.slice(0, -3);
-      const name = prefix ? `${prefix}:${stem}` : stem;
-      if (!name || seen.has(name)) continue;
-      try {
-        const content = fs.readFileSync(full, 'utf8');
-        const fm = parseFrontmatter(content);
-        if (String(fm['user-invocable'] || '').toLowerCase() === 'false') continue;
-        const resolvedName = (fm.name || name).trim();
-        if (!resolvedName || seen.has(resolvedName)) continue;
-        seen.add(resolvedName);
-        const description = (fm.description || extractFirstHeadingOrParagraph(content) || '').replace(/\s+/g, ' ').trim();
-        out.push({
-          name: resolvedName,
-          command: `/${resolvedName}`,
-          description: truncateText(description, 160),
-          source,
-          filePath: full,
-        });
-      } catch {
-        // skip unreadable command
-      }
-    }
-  }
-}
-
-function scanInstalledClaudePluginSkills(seen, out) {
-  const pluginsRoot = path.join(os.homedir(), '.claude', 'plugins');
-  const installedFile = path.join(pluginsRoot, 'installed_plugins.json');
-  if (!fs.existsSync(installedFile)) return;
-  try {
-    const data = JSON.parse(fs.readFileSync(installedFile, 'utf8'));
-    const pluginMap = data?.plugins && typeof data.plugins === 'object' ? data.plugins : data;
-    if (!pluginMap || typeof pluginMap !== 'object') return;
-    for (const val of Object.values(pluginMap)) {
-      const installs = Array.isArray(val) ? val : [val];
-      for (const inst of installs) {
-        const installPath = inst?.installPath;
-        if (!installPath || !fs.existsSync(installPath)) continue;
-        scanSkillsDir(path.join(installPath, 'skills'), 'plugin', seen, out);
-        scanCommandsDir(path.join(installPath, 'commands'), 'plugin', seen, out);
-      }
-    }
-  } catch {
-    // ignore plugin scan errors
-  }
-}
-
-function discoverSkills(cwd) {
-  const effCwd = (cwd && cwd.trim()) || currentConfig.defaultCwd || '';
-  const seen = new Set();
-  const skills = [];
-
-  if (effCwd && fs.existsSync(effCwd)) {
-    scanSkillsDir(path.join(effCwd, '.claude', 'skills'), 'project', seen, skills);
-    scanCommandsDir(path.join(effCwd, '.claude', 'commands'), 'project', seen, skills);
-  }
-
-  const userClaudeDir = path.join(os.homedir(), '.claude');
-  scanSkillsDir(path.join(userClaudeDir, 'skills'), 'user', seen, skills);
-  scanCommandsDir(path.join(userClaudeDir, 'commands'), 'user', seen, skills);
-  scanInstalledClaudePluginSkills(seen, skills);
-
-  skills.sort((a, b) => a.name.localeCompare(b.name));
-
-  // Built-in commands / bundled skills: prefer the list Claude Code itself reports in its
-  // stream-json `init` event (authoritative, version-aware); fall back to a static list.
-  const reported = getReportedClaude(effCwd);
-  const builtinNames = reported ? reported.commands : FALLBACK_BUILTIN_COMMANDS;
-  const terminalOnly = new Set(reported ? reported.terminal : FALLBACK_TERMINAL_ONLY);
-  const builtins = [];
-  for (const rawName of builtinNames) {
-    const name = String(rawName || '').trim();
-    if (!name || name.startsWith('__') || terminalOnly.has(name) || seen.has(name)) continue;
-    seen.add(name);
-    builtins.push({
-      name,
-      command: `/${name}`,
-      description: BUILTIN_DESCRIPTIONS[name] || (reported?.skills?.has(name) ? 'Claude Code 内置 Skill' : 'Claude Code 内置命令'),
-      source: 'builtin',
-      ...(name === 'clear' ? { action: 'new', description: BUILTIN_DESCRIPTIONS.clear } : {}),
-    });
-  }
-  builtins.sort((a, b) => a.name.localeCompare(b.name));
-  skills.push(...builtins);
-
-  // Refresh Claude's reported list in the background when stale (non-blocking).
-  if (!reported || Date.now() - reported.ts > CLAUDE_PROBE_TTL_MS) {
-    probeClaudeCommands(effCwd).catch(() => {});
-  }
-
-  return skills;
-}
-
-// ---- Claude Code built-in command discovery -------------------------------
-
-const CLAUDE_PROBE_TTL_MS = 10 * 60 * 1000;
-const FALLBACK_BUILTIN_COMMANDS = [
-  'clear', 'compact', 'context', 'cost', 'usage', 'init', 'review', 'security-review',
-  'model', 'effort', 'config', 'mcp', 'agents', 'rename', 'recap', 'goal', 'insights',
-  'simplify', 'debug', 'batch', 'loop', 'verify', 'code-review', 'deep-research',
-];
-const FALLBACK_TERMINAL_ONLY = ['doctor', 'color', 'focus', 'reload-plugins'];
-const BUILTIN_DESCRIPTIONS = {
-  clear: '清空当前上下文，新建独立会话',
-  compact: '压缩当前会话上下文以节省 token',
-  context: '查看当前上下文占用情况',
-  cost: '查看本次会话花费',
-  usage: '查看用量与额度',
-  init: '分析项目并生成 CLAUDE.md',
-  review: '审查 Pull Request / 当前改动',
-  'security-review': '对当前改动做安全审查',
-  'code-review': '对代码改动做深入审查',
-  simplify: '审查并精简最近改动的代码',
-  debug: '协助排查并调试问题',
-  batch: '拆分大型任务并批量并行执行',
-  loop: '按间隔循环执行某个提示或命令',
-  verify: '验证最近的改动是否正确',
-  'deep-research': '深度调研并输出带来源的报告',
-  dataviz: '生成数据可视化',
-  'update-config': '通过对话修改 Claude Code 配置 (settings.json)',
-  'fewer-permission-prompts': '根据历史记录减少权限确认弹窗',
-  'claude-api': '构建/调试基于 Claude API 的应用',
-  model: '查看或切换模型',
-  effort: '查看或调整思考强度',
-  config: '查看或修改配置',
-  mcp: '管理 MCP 服务器',
-  agents: '管理子 Agent',
-  'list-agents': '列出可用的子 Agent',
-  rename: '重命名当前会话',
-  recap: '总结当前会话进展',
-  goal: '设定并追踪目标',
-  insights: '生成使用洞察报告',
-  autocompact: '配置自动压缩上下文',
-  'output-style': '切换输出风格',
-  fast: '切换 Fast 模式',
-  'reload-skills': '重新加载 Skill',
-  'auto-mode-setup': '配置 Auto 模式',
-  'team-onboarding': '团队上手引导',
-  run: '运行工作流/技能',
-  'workflow-authoring': '编写工作流',
-  'plugin-authoring': '编写 Claude Code 插件',
-  'run-skill-generator': '生成可运行的 Skill',
-  'workflow-launch-exec': '启动工作流执行',
-  heapdump: '导出堆快照用于诊断',
-};
-
-const claudeReportedCache = new Map(); // normalized cwd -> { ts, commands, skills:Set, terminal }
-let lastReportedClaude = null;
-const claudeProbeInflight = new Map();
-
-function normCwdKey(cwd) {
-  return String(cwd || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
-}
-
-function getReportedClaude(cwd) {
-  return claudeReportedCache.get(normCwdKey(cwd)) || lastReportedClaude || null;
-}
-
-function recordClaudeInit(obj, cwd) {
-  if (!obj || !Array.isArray(obj.slash_commands)) return;
-  const entry = {
-    ts: Date.now(),
-    commands: obj.slash_commands.filter((x) => typeof x === 'string'),
-    skills: new Set(Array.isArray(obj.skills) ? obj.skills.filter((x) => typeof x === 'string') : []),
-    terminal: Array.isArray(obj.terminal_slash_commands)
-      ? obj.terminal_slash_commands.filter((x) => typeof x === 'string')
-      : FALLBACK_TERMINAL_ONLY,
-  };
-  claudeReportedCache.set(normCwdKey(cwd || obj.cwd), entry);
-  lastReportedClaude = entry;
-  globalRevision += 1;
-}
-
-// Spawn `claude -p` just long enough to read its `init` event (emitted before any model
-// request), then kill it. A local slash command is used as stdin so no model call is needed.
-function probeClaudeCommands(cwd, force = false) {
-  const key = normCwdKey(cwd);
-  const cached = claudeReportedCache.get(key);
-  if (!force && cached && Date.now() - cached.ts < CLAUDE_PROBE_TTL_MS) return Promise.resolve(cached);
-  if (claudeProbeInflight.has(key)) return claudeProbeInflight.get(key);
-
-  const p = new Promise((resolve) => {
-    const cli = findClaudeExecutable();
-    const workDir = cwd && fs.existsSync(cwd) ? cwd : process.cwd();
-    let child;
-    let done = false;
-    let buf = '';
-    const finish = (val) => {
-      if (done) return;
-      done = true;
-      clearTimeout(timer);
-      try {
-        if (child) {
-          if (process.platform === 'win32' && child.pid) {
-            spawn('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true });
-          } else {
-            child.kill('SIGTERM');
-          }
-        }
-      } catch {
-        // ignore
-      }
-      resolve(val);
-    };
-    const timer = setTimeout(() => finish(null), 20000);
-    try {
-      child = spawn(cli.command, ['-p', '--output-format', 'stream-json', '--verbose'], {
-        cwd: workDir,
-        stdio: ['pipe', 'pipe', 'ignore'],
-        windowsHide: true,
-        shell: cli.useShell,
-        env: { ...process.env },
-      });
-    } catch {
-      finish(null);
-      return;
-    }
-    child.on('error', () => finish(null));
-    child.on('exit', () => finish(null));
-    child.stdout.on('data', (d) => {
-      buf += d.toString('utf8');
-      let idx;
-      while ((idx = buf.indexOf('\n')) >= 0) {
-        const line = buf.slice(0, idx).trim();
-        buf = buf.slice(idx + 1);
-        if (!line) continue;
-        try {
-          const obj = JSON.parse(line);
-          if (obj.type === 'system' && obj.subtype === 'init') {
-            recordClaudeInit(obj, cwd);
-            finish(claudeReportedCache.get(key) || lastReportedClaude);
-            return;
-          }
-        } catch {
-          // ignore non-JSON lines
-        }
-      }
-    });
-    try {
-      child.stdin.on('error', () => {});
-      child.stdin.end('/context', 'utf8');
-    } catch {
-      // ignore
-    }
-  }).finally(() => claudeProbeInflight.delete(key));
-
-  claudeProbeInflight.set(key, p);
-  return p;
-}
+const VISIBLE_DOT_DIRS = new Set(['.claude', '.codex', '.agents', '.env.example']);
 
 const workspaceIndexCache = new Map(); // cwd -> { ts, items, truncated }
 
@@ -803,7 +582,7 @@ function indexWorkspace(cwd, forceRefresh = false) {
       return a.name.localeCompare(b.name);
     });
     for (const ent of entries) {
-      if (ent.name.startsWith('.') && ent.name !== '.claude' && ent.name !== '.env.example') {
+      if (ent.name.startsWith('.') && !VISIBLE_DOT_DIRS.has(ent.name)) {
         if (IGNORED_DIRS.has(ent.name)) continue;
       }
       if (ent.isDirectory() && IGNORED_DIRS.has(ent.name)) continue;
@@ -957,55 +736,8 @@ function buildEffectivePrompt(userPrompt, attachments) {
 }
 
 // ---------------------------------------------------------------------------
-// Run store & live stream-json parser
+// Run store persistence & summaries
 // ---------------------------------------------------------------------------
-
-/** @type {Map<string, any>} */
-const runs = new Map();
-/** @type {Map<string, import('node:child_process').ChildProcess>} */
-const activeChildren = new Map();
-/** @type {Map<string, Set<Function>>} */
-const finishWaiters = new Map();
-/** @type {Map<string, NodeJS.Timeout>} */
-const saveTimers = new Map();
-
-let globalRevision = 1;
-let latestRunId = null;
-
-function bumpRevision(run) {
-  globalRevision += 1;
-  if (run) run.revision = globalRevision;
-}
-
-function truncateText(text, maxLen = 4000) {
-  if (typeof text !== 'string') return '';
-  if (text.length <= maxLen) return text;
-  return text.slice(0, maxLen) + `\n... [已截断，共 ${text.length} 字符]`;
-}
-
-function persistRunNow(run) {
-  const existing = saveTimers.get(run.id);
-  if (existing) {
-    clearTimeout(existing);
-    saveTimers.delete(run.id);
-  }
-  try {
-    const file = path.join(RUNS_DIR, `${run.id}.json`);
-    const snapshot = { ...run, _streamBlocks: undefined };
-    fs.writeFileSync(file, JSON.stringify(snapshot, null, 2), 'utf8');
-  } catch {
-    // ignore disk errors
-  }
-}
-
-function schedulePersistRun(run) {
-  if (saveTimers.has(run.id)) return;
-  const t = setTimeout(() => {
-    saveTimers.delete(run.id);
-    persistRunNow(run);
-  }, 800);
-  saveTimers.set(run.id, t);
-}
 
 function loadPersistedRuns() {
   try {
@@ -1020,6 +752,8 @@ function loadPersistedRuns() {
             data.liveStatus = '上次服务重启时已终止';
             data.finishedAt = data.finishedAt || Date.now();
           }
+          // Legacy runs predate the multi-provider merge and were all Claude Code.
+          if (!isProviderId(data.provider)) data.provider = 'claude';
           data.revision = globalRevision;
           loaded.push(data);
         }
@@ -1041,301 +775,25 @@ function loadPersistedRuns() {
 
 loadPersistedRuns();
 
-function extractToolSummary(name, input) {
-  if (!input || typeof input !== 'object') return { summary: name, filePath: null };
-  const filePath = input.file_path || input.path || input.notebook_path || null;
-  if (name === 'Bash' || name === 'PowerShell') {
-    const desc = input.description ? `${input.description} — ` : '';
-    const cmd = typeof input.command === 'string' ? input.command.replace(/\s+/g, ' ').trim() : '';
-    return { summary: truncateText(desc + cmd, 160), filePath: null };
+function latestRunIdForProvider(providerId) {
+  let best = null;
+  for (const run of runs.values()) {
+    if (run.provider !== providerId) continue;
+    if (!best || (run.createdAt || 0) > (best.createdAt || 0)) best = run;
   }
-  if (name === 'Read' || name === 'Write' || name === 'Edit' || name === 'MultiEdit' || name === 'NotebookEdit') {
-    return { summary: filePath ? String(filePath) : name, filePath: filePath ? String(filePath) : null };
-  }
-  if (name === 'Glob' || name === 'Grep') {
-    const pat = input.pattern || input.query || '';
-    const where = input.path ? ` in ${input.path}` : '';
-    return { summary: truncateText(`${pat}${where}`, 140), filePath: null };
-  }
-  return { summary: truncateText(JSON.stringify(input), 140), filePath: filePath ? String(filePath) : null };
+  return best?.id || null;
 }
 
-function recordModifiedFile(run, toolName, filePath) {
-  if (!filePath) return;
-  if (!['Write', 'Edit', 'MultiEdit', 'NotebookEdit'].includes(toolName)) return;
-  const resolved = path.isAbsolute(filePath) ? filePath : path.resolve(run.cwd || process.cwd(), filePath);
-  if (!run.modifiedFiles.includes(resolved)) {
-    run.modifiedFiles.push(resolved);
-  }
+function latestRunIdsByProvider() {
+  return {
+    claude: latestRunIdForProvider('claude'),
+    codex: latestRunIdForProvider('codex'),
+  };
 }
 
-function pushEvent(run, ev) {
-  const seq = (run.events.length ? run.events[run.events.length - 1].seq : 0) + 1;
-  const item = { seq, ts: Date.now(), ...ev };
-  run.events.push(item);
-  bumpRevision(run);
-  schedulePersistRun(run);
-  return item;
-}
-
-function handleStreamLine(run, line) {
-  const trimmed = line.trim();
-  if (!trimmed) return;
-  let obj;
-  try {
-    obj = JSON.parse(trimmed);
-  } catch {
-    return;
-  }
-
-  if (obj.session_id && !run.sessionId) {
-    run.sessionId = obj.session_id;
-    bumpRevision(run);
-  }
-
-  // 1. System events
-  if (obj.type === 'system') {
-    if (obj.subtype === 'init') {
-      recordClaudeInit(obj, run.cwd || obj.cwd);
-      run.liveStatus = '会话已初始化，等待模型响应...';
-      pushEvent(run, {
-        kind: 'system',
-        text: `已启动会话 (${obj.model || run.model}) · 目录 ${obj.cwd || run.cwd}`,
-      });
-    } else if (obj.subtype === 'status') {
-      if (obj.status === 'requesting') {
-        run.liveStatus = '正在请求模型...';
-        bumpRevision(run);
-      } else if (obj.status) {
-        run.liveStatus = `状态: ${obj.status}`;
-        bumpRevision(run);
-      }
-    }
-    return;
-  }
-
-  // 2. Partial streaming events (real-time thinking/text/tool_use start)
-  if (obj.type === 'stream_event' && obj.event) {
-    const ev = obj.event;
-    const msgId = obj.api_message_id || 'msg';
-
-    if (ev.type === 'message_start') {
-      run._streamBlocks = new Map();
-      run.numTurns = (run.numTurns || 0) + 1;
-      run.liveStatus = `第 ${run.numTurns} 轮推理中...`;
-      bumpRevision(run);
-      return;
-    }
-
-    if (ev.type === 'content_block_start' && ev.content_block) {
-      const idx = ev.index ?? 0;
-      const cb = ev.content_block;
-      const key = `${msgId}:${idx}`;
-      if (cb.type === 'thinking') {
-        run.liveStatus = `第 ${run.numTurns} 轮 · 深度思考中...`;
-        const item = pushEvent(run, {
-          kind: 'thinking',
-          blockKey: key,
-          text: cb.thinking || '',
-          done: false,
-        });
-        run._streamBlocks.set(key, item);
-      } else if (cb.type === 'text') {
-        run.liveStatus = `第 ${run.numTurns} 轮 · 输出回复中...`;
-        const item = pushEvent(run, {
-          kind: 'text',
-          blockKey: key,
-          text: cb.text || '',
-          done: false,
-        });
-        run._streamBlocks.set(key, item);
-      } else if (cb.type === 'tool_use') {
-        run.liveStatus = `第 ${run.numTurns} 轮 · 准备调用 ${cb.name}...`;
-        const item = pushEvent(run, {
-          kind: 'tool_use',
-          blockKey: key,
-          toolUseId: cb.id || key,
-          name: cb.name || 'Tool',
-          summary: '正在生成参数...',
-          inputJson: '',
-          input: null,
-          filePath: null,
-          done: false,
-        });
-        run._streamBlocks.set(key, item);
-      }
-      return;
-    }
-
-    if (ev.type === 'content_block_delta' && ev.delta) {
-      const idx = ev.index ?? 0;
-      const key = `${msgId}:${idx}`;
-      const item = run._streamBlocks?.get(key);
-      if (!item) return;
-
-      if (ev.delta.type === 'thinking_delta' && typeof ev.delta.thinking === 'string') {
-        item.text += ev.delta.thinking;
-        bumpRevision(run);
-        schedulePersistRun(run);
-      } else if (ev.delta.type === 'text_delta' && typeof ev.delta.text === 'string') {
-        item.text += ev.delta.text;
-        bumpRevision(run);
-        schedulePersistRun(run);
-      } else if (ev.delta.type === 'input_json_delta' && typeof ev.delta.partial_json === 'string') {
-        item.inputJson = (item.inputJson || '') + ev.delta.partial_json;
-        if (item.inputJson.length < 300) {
-          item.summary = truncateText(item.inputJson.replace(/\s+/g, ' '), 120);
-        }
-        bumpRevision(run);
-      }
-      return;
-    }
-
-    if (ev.type === 'content_block_stop') {
-      const idx = ev.index ?? 0;
-      const key = `${msgId}:${idx}`;
-      const item = run._streamBlocks?.get(key);
-      if (item) {
-        item.done = true;
-        if (item.kind === 'tool_use' && item.inputJson) {
-          try {
-            const parsed = JSON.parse(item.inputJson);
-            item.input = parsed;
-            const { summary, filePath } = extractToolSummary(item.name, parsed);
-            item.summary = summary;
-            item.filePath = filePath;
-            recordModifiedFile(run, item.name, filePath);
-            run.liveStatus = `执行 ${item.name}: ${truncateText(summary, 60)}`;
-          } catch {
-            // assistant event will reconcile
-          }
-          delete item.inputJson;
-        }
-        bumpRevision(run);
-        schedulePersistRun(run);
-      }
-      return;
-    }
-    return;
-  }
-
-  // 3. Complete assistant message (reconciles blocks safely by toolUseId / kind, never overwriting a different block kind)
-  if (obj.type === 'assistant' && Array.isArray(obj.message?.content)) {
-    const msgId = obj.message.id || 'msg';
-    const findStreamingByKind = (kind) => {
-      if (!run._streamBlocks) return null;
-      for (const [, item] of run._streamBlocks) {
-        if (item.kind === kind && item.blockKey?.startsWith(`${msgId}:`)) {
-          return item;
-        }
-      }
-      return null;
-    };
-    const findToolById = (toolId) => {
-      if (!toolId) return null;
-      for (let i = run.events.length - 1; i >= 0; i--) {
-        const e = run.events[i];
-        if (e.kind === 'tool_use' && e.toolUseId === toolId) return e;
-      }
-      return null;
-    };
-
-    obj.message.content.forEach((cb, idx) => {
-      const key = `${msgId}:${idx}`;
-      const byKey = run._streamBlocks?.get(key);
-
-      if (cb.type === 'thinking') {
-        const existing = byKey?.kind === 'thinking' ? byKey : findStreamingByKind('thinking');
-        if (existing) {
-          if (cb.thinking && cb.thinking.length >= (existing.text || '').length) {
-            existing.text = cb.thinking;
-          }
-          existing.done = true;
-        } else if (cb.thinking) {
-          pushEvent(run, { kind: 'thinking', blockKey: key, text: cb.thinking, done: true });
-        }
-      } else if (cb.type === 'text') {
-        const existing = byKey?.kind === 'text' ? byKey : findStreamingByKind('text');
-        if (existing) {
-          if (cb.text && cb.text.length >= (existing.text || '').length) {
-            existing.text = cb.text;
-          }
-          existing.done = true;
-        } else if (cb.text) {
-          pushEvent(run, { kind: 'text', blockKey: key, text: cb.text, done: true });
-        }
-      } else if (cb.type === 'tool_use') {
-        const { summary, filePath } = extractToolSummary(cb.name, cb.input);
-        recordModifiedFile(run, cb.name, filePath);
-        run.liveStatus = `执行 ${cb.name}: ${truncateText(summary, 60)}`;
-        const existing = findToolById(cb.id) || (byKey?.kind === 'tool_use' ? byKey : null);
-        if (existing) {
-          existing.toolUseId = cb.id || existing.toolUseId;
-          existing.name = cb.name || existing.name;
-          existing.input = cb.input;
-          existing.summary = summary;
-          existing.filePath = filePath;
-          existing.done = true;
-          delete existing.inputJson;
-        } else {
-          pushEvent(run, {
-            kind: 'tool_use',
-            blockKey: key,
-            toolUseId: cb.id || key,
-            name: cb.name || 'Tool',
-            input: cb.input,
-            summary,
-            filePath,
-            done: true,
-          });
-        }
-      }
-    });
-    bumpRevision(run);
-    schedulePersistRun(run);
-    return;
-  }
-
-  // 4. User message carrying tool_result blocks
-  if (obj.type === 'user' && Array.isArray(obj.message?.content)) {
-    for (const cb of obj.message.content) {
-      if (cb.type === 'tool_result') {
-        let out = '';
-        if (typeof cb.content === 'string') {
-          out = cb.content;
-        } else if (Array.isArray(cb.content)) {
-          out = cb.content.map((p) => (typeof p === 'string' ? p : p.text || JSON.stringify(p))).join('\n');
-        } else if (cb.content != null) {
-          out = JSON.stringify(cb.content);
-        }
-        pushEvent(run, {
-          kind: 'tool_result',
-          toolUseId: cb.tool_use_id || '',
-          isError: Boolean(cb.is_error),
-          output: truncateText(out, 4000),
-        });
-      }
-    }
-    run.liveStatus = '已获取工具结果，继续推理...';
-    bumpRevision(run);
-    return;
-  }
-
-  // 5. Final result object (either type === 'result' or contains result/duration_ms/stop_reason)
-  if (obj.type === 'result' || ('duration_api_ms' in obj && 'stop_reason' in obj)) {
-    if (typeof obj.num_turns === 'number') run.numTurns = obj.num_turns;
-    if (typeof obj.duration_ms === 'number') run.durationMs = obj.duration_ms;
-    if (typeof obj.result === 'string' && obj.result.trim()) {
-      run.resultText = obj.result;
-    }
-    if (obj.is_error) {
-      run.isError = true;
-      run.error = typeof obj.result === 'string' ? obj.result : 'Claude Code reported an error';
-    }
-    bumpRevision(run);
-    schedulePersistRun(run);
-  }
-}
+// ---------------------------------------------------------------------------
+// Unified run lifecycle
+// ---------------------------------------------------------------------------
 
 function notifyFinishWaiters(runId) {
   const set = finishWaiters.get(runId);
@@ -1351,6 +809,7 @@ function notifyFinishWaiters(runId) {
 }
 
 function startRun({
+  provider = 'claude',
   prompt,
   title,
   cwd,
@@ -1361,11 +820,24 @@ function startRun({
   source = 'antigravity',
   attachments = [],
 }) {
-  const effModel = (model && model.trim()) || currentConfig.model;
-  const effEffort = (effort && VALID_EFFORTS.has(effort) ? effort : currentConfig.effort) || 'high';
-  const effMode = (permissionMode && VALID_MODES.has(permissionMode) ? permissionMode : currentConfig.permissionMode) || 'auto';
+  const providerId = isProviderId(provider) ? provider : 'claude';
+  const providerImpl = providerFor(providerId);
+  const meta = providerMeta(providerId);
+  const cfg = currentConfig.providers[providerId];
+
+  const effModel = (model && model.trim()) || cfg.model;
+  const effEffort = (effort && meta.validEfforts.has(effort) ? effort : cfg.effort) || meta.defaultEffort;
+  const effMode =
+    (permissionMode && meta.validModes.has(permissionMode) ? permissionMode : cfg.permissionMode) ||
+    meta.defaultMode;
   const effCwd = (cwd && cwd.trim()) || currentConfig.defaultCwd || process.cwd();
-  if (cwd && cwd.trim() && fs.existsSync(cwd.trim()) && !isPluginInternalDir(cwd.trim()) && (isPluginInternalDir(currentConfig.defaultCwd) || currentConfig.defaultCwd === os.homedir())) {
+  if (
+    cwd &&
+    cwd.trim() &&
+    fs.existsSync(cwd.trim()) &&
+    !isPluginInternalDir(cwd.trim()) &&
+    (isPluginInternalDir(currentConfig.defaultCwd) || currentConfig.defaultCwd === os.homedir())
+  ) {
     saveConfig({ defaultCwd: cwd.trim() });
   }
 
@@ -1383,10 +855,11 @@ function startRun({
       .replace(/\s+/g, ' ')
       .trim()
       .slice(0, 48) ||
-    'Claude Code 任务';
+    (providerId === 'codex' ? 'Codex 任务' : 'Claude Code 任务');
 
   const run = {
     id: runId,
+    provider: providerId,
     source,
     title: autoTitle,
     prompt: displayPrompt,
@@ -1398,7 +871,7 @@ function startRun({
     resumeFrom: resumeSessionId || null,
     sessionId: resumeSessionId || null,
     status: 'running',
-    liveStatus: '正在启动 Claude Code...',
+    liveStatus: providerId === 'codex' ? '正在启动 Codex...' : '正在启动 Claude Code...',
     createdAt: Date.now(),
     startedAt: Date.now(),
     finishedAt: null,
@@ -1407,10 +880,12 @@ function startRun({
     isError: false,
     error: null,
     resultText: '',
+    usage: null,
     modifiedFiles: [],
     events: [],
     revision: globalRevision + 1,
     _streamBlocks: new Map(),
+    _configWarnings: new Set(),
   };
 
   runs.set(runId, run);
@@ -1418,39 +893,16 @@ function startRun({
   bumpRevision(run);
   persistRunNow(run);
 
-  const cli = findClaudeExecutable();
-  const args = [
-    '-p',
-    '--output-format',
-    'stream-json',
-    '--verbose',
-    '--include-partial-messages',
-    '--permission-mode',
-    effMode,
-  ];
-  if (effModel && effModel !== 'default') {
-    args.push('--model', effModel);
-  }
-  if (effEffort) {
-    args.push('--effort', effEffort);
-  }
-  if (resumeSessionId) {
-    args.push('--resume', resumeSessionId);
-  }
-
-  // Grant Claude Code access to any attached upload directory or external path
+  const cli = providerImpl.findExecutable();
   const resolvedCwd = path.resolve(fs.existsSync(effCwd) ? effCwd : process.cwd());
-  const extraDirs = new Set();
-  for (const att of cleanAttachments) {
-    const dir = att.isDir ? att.path : path.dirname(att.path);
-    const normDir = path.resolve(dir);
-    if (normDir !== resolvedCwd && !normDir.startsWith(resolvedCwd + path.sep)) {
-      extraDirs.add(normDir);
-    }
-  }
-  for (const dir of extraDirs) {
-    args.push('--add-dir', dir);
-  }
+  const args = providerImpl.buildArgs({
+    resolvedCwd,
+    model: effModel,
+    effort: effEffort,
+    permissionMode: effMode,
+    resumeSessionId,
+    attachments: cleanAttachments,
+  });
 
   let child;
   try {
@@ -1464,7 +916,7 @@ function startRun({
   } catch (err) {
     run.status = 'failed';
     run.isError = true;
-    run.error = `启动 Claude Code 失败: ${err.message}`;
+    run.error = `启动 ${meta.label} 失败: ${err.message}`;
     run.liveStatus = '启动失败';
     run.finishedAt = Date.now();
     pushEvent(run, { kind: 'stderr', text: run.error });
@@ -1491,7 +943,7 @@ function startRun({
     while ((idx = stdoutBuf.indexOf('\n')) !== -1) {
       const line = stdoutBuf.slice(0, idx);
       stdoutBuf = stdoutBuf.slice(idx + 1);
-      handleStreamLine(run, line);
+      providerImpl.handleStreamLine(run, line);
     }
   });
 
@@ -1504,11 +956,7 @@ function startRun({
       const line = stderrBuf.slice(0, idx).trim();
       stderrBuf = stderrBuf.slice(idx + 1);
       if (!line) continue;
-      if (line.includes('[claude-code:unrecognized_model]')) {
-        // Custom model routing notice — harmless, skip scary error styling
-        continue;
-      }
-      pushEvent(run, { kind: 'stderr', text: truncateText(line, 1200) });
+      providerImpl.handleStderrLine(run, line);
     }
   });
 
@@ -1530,14 +978,19 @@ function startRun({
   child.on('close', (code) => {
     activeChildren.delete(runId);
     if (stdoutBuf.trim()) {
-      handleStreamLine(run, stdoutBuf);
+      providerImpl.handleStreamLine(run, stdoutBuf);
       stdoutBuf = '';
+    }
+    if (stderrBuf.trim()) {
+      const line = stderrBuf.trim();
+      stderrBuf = '';
+      providerImpl.handleStderrLine(run, line);
     }
     // Mark any open streaming blocks as done
     for (const ev of run.events) {
       if (ev.done === false) ev.done = true;
     }
-    // Extract fallback resultText from last assistant text event
+    // Extract fallback resultText from last text event
     if (!run.resultText) {
       for (let i = run.events.length - 1; i >= 0; i--) {
         if (run.events[i].kind === 'text' && run.events[i].text?.trim()) {
@@ -1556,7 +1009,7 @@ function startRun({
       } else {
         run.status = 'failed';
         run.isError = true;
-        run.error = run.error || `Claude Code 退出码 ${code}`;
+        run.error = run.error || `${meta.label} 退出码 ${code}`;
         run.liveStatus = `执行失败 (exit ${code})`;
       }
       pushEvent(run, {
@@ -1634,6 +1087,7 @@ function deleteRun(runId) {
 function summarizeRun(run) {
   return {
     id: run.id,
+    provider: run.provider || 'claude',
     source: run.source,
     title: run.title,
     cwd: run.cwd,
@@ -1664,6 +1118,7 @@ function serializeFullRun(run) {
     isError: run.isError,
     error: run.error,
     resultText: run.resultText,
+    usage: run.usage || null,
     events: run.events.slice(-250),
   };
 }
@@ -1729,7 +1184,9 @@ function readPluginVersion() {
 
 // Namespaced as <plugin>_<server> by the host; "runner" is the key in mcp_config.json.
 function hostServerName() {
-  return process.env.AGY_CLAUDE_MCP_SERVER_NAME || `${path.basename(PLUGIN_ROOT)}_runner`;
+  return (
+    process.env.AGY_CLAUDE_CODEX_MCP_SERVER_NAME || `${path.basename(PLUGIN_ROOT)}_runner`
+  );
 }
 
 function getPluginStatus() {
@@ -1781,11 +1238,13 @@ function scheduleHostRestart() {
       (res) => {
         res.resume();
         if (res.statusCode && res.statusCode >= 400) {
-          process.stderr.write(`[agy-claude] RefreshMcpServers HTTP ${res.statusCode}\n`);
+          process.stderr.write(`[agy-claude-codex] RefreshMcpServers HTTP ${res.statusCode}\n`);
         }
       }
     );
-    req.on('error', (err) => process.stderr.write(`[agy-claude] RefreshMcpServers failed: ${err.message}\n`));
+    req.on('error', (err) =>
+      process.stderr.write(`[agy-claude-codex] RefreshMcpServers failed: ${err.message}\n`)
+    );
     req.end(body);
   }, 400);
   return { scheduled: true, serverName: hostServerName() };
@@ -1797,7 +1256,7 @@ function scheduleHostRestart() {
 
 const server = new Server(
   {
-    name: 'agy-claude-runner',
+    name: 'agy-claude-codex-runner',
     version: '1.0.0',
   },
   {
@@ -1812,8 +1271,8 @@ const PANE_META = {
   ui: { resourceUri: APP_URI },
   'com.google.antigravity/ui': {
     entrypoints: [
-      { type: 'aux_pane', title: 'agy-claude' },
-      { type: 'global', title: 'agy-claude' },
+      { type: 'aux_pane', title: 'agy-Claude/Codex' },
+      { type: 'global', title: 'agy-Claude/Codex' },
     ],
   },
 };
@@ -1826,15 +1285,25 @@ const MODEL_ONLY_META = {
   ui: { visibility: ['model'] },
 };
 
+const CLAUDE_EFFORT_ENUM = Array.from(CLAUDE_VALID_EFFORTS);
+const CLAUDE_MODE_ENUM = Array.from(CLAUDE_VALID_MODES);
+const CODEX_EFFORT_ENUM = Array.from(CODEX_VALID_EFFORTS);
+const CODEX_MODE_ENUM = Array.from(CODEX_VALID_MODES);
+
 const TOOLS = [
   {
-    name: 'open_claude_panel',
-    title: 'agy-claude',
+    name: 'open_panel',
+    title: 'agy-Claude/Codex',
     description:
-      'Open or refresh the interactive Claude Code control & live monitor panel (model/effort/permission selector + live execution stream). All parameters are optional.',
+      'Open or refresh the unified agy-Claude/Codex control & live monitor panel. Optionally switch the active engine (provider) and/or focus a specific run. All parameters are optional.',
     inputSchema: {
       type: 'object',
       properties: {
+        provider: {
+          type: 'string',
+          enum: ['claude', 'codex'],
+          description: 'Optional engine to switch to and persist as activeProvider.',
+        },
         runId: { type: 'string', description: 'Optional run ID to focus in the panel.' },
       },
     },
@@ -1844,7 +1313,7 @@ const TOOLS = [
     name: 'claude_start_task',
     title: 'Start Claude Code Task',
     description:
-      'Start a Claude Code execution task asynchronously using the model, effort, and permission mode selected in the Claude Code UI panel (unless explicitly overridden). Returns immediately with runId and updates the live side-pane UI so the user can watch Claude Code work in real time. Follow up with claude_wait_task to await completion.',
+      'Start a Claude Code execution task asynchronously using the model, effort, and permission mode selected in the Claude Code UI (unless explicitly overridden). Returns immediately with runId and switches the panel to the Claude engine so the user can watch in real time. Follow up with claude_wait_task.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1854,7 +1323,7 @@ const TOOLS = [
         },
         title: {
           type: 'string',
-          description: 'Short human-readable task title shown in the Claude Code panel.',
+          description: 'Short human-readable task title shown in the panel.',
         },
         cwd: {
           type: 'string',
@@ -1866,17 +1335,17 @@ const TOOLS = [
         },
         model: {
           type: 'string',
-          description: 'Optional model override. Omit to respect the user selection in the Claude Code UI panel.',
+          description: 'Optional model override. Omit to respect the user selection in the UI.',
         },
         effort: {
           type: 'string',
-          enum: ['low', 'medium', 'high', 'xhigh', 'max'],
-          description: 'Optional effort override. Omit to respect the user selection in the Claude Code UI panel.',
+          enum: CLAUDE_EFFORT_ENUM,
+          description: 'Optional effort override. Omit to respect the user selection in the UI.',
         },
         permissionMode: {
           type: 'string',
-          enum: ['auto', 'acceptEdits', 'plan', 'manual', 'dontAsk', 'bypassPermissions'],
-          description: 'Optional permission mode override. Omit to respect the user selection in the Claude Code UI panel.',
+          enum: CLAUDE_MODE_ENUM,
+          description: 'Optional permission mode override. Omit to respect the user selection in the UI.',
         },
       },
       required: ['prompt'],
@@ -1918,7 +1387,92 @@ const TOOLS = [
     name: 'claude_get_config',
     title: 'Get Claude Code Panel Config',
     description:
-      'Get the active model, effort level, permission mode, defaultCwd, and available models currently configured in the Claude Code UI panel.',
+      'Get the active Claude Code model, effort level, permission mode, defaultCwd, and available models currently configured in the panel.',
+    inputSchema: {
+      type: 'object',
+      properties: {},
+    },
+    _meta: MODEL_ONLY_META,
+  },
+  {
+    name: 'codex_start_task',
+    title: 'Start Codex Task',
+    description:
+      'Start a Codex execution task asynchronously using the model, reasoning effort, and sandbox permission mode selected in the Codex UI (unless explicitly overridden). Returns immediately with runId and switches the panel to the Codex engine so the user can watch in real time. Follow up with codex_wait_task.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        prompt: {
+          type: 'string',
+          description: 'Clear, structured task instructions, constraints, and acceptance criteria for Codex.',
+        },
+        title: {
+          type: 'string',
+          description: 'Short human-readable task title shown in the panel.',
+        },
+        cwd: {
+          type: 'string',
+          description: 'Working directory absolute path for Codex. Defaults to panel setting or current workspace.',
+        },
+        resumeSessionId: {
+          type: 'string',
+          description: 'Optional Codex thread/session id to resume (codex exec resume) in the same conversation context.',
+        },
+        model: {
+          type: 'string',
+          description: 'Optional model override. Omit to respect the user selection in the UI.',
+        },
+        effort: {
+          type: 'string',
+          enum: CODEX_EFFORT_ENUM,
+          description: 'Optional reasoning effort override. Omit to respect the user selection in the UI.',
+        },
+        permissionMode: {
+          type: 'string',
+          enum: CODEX_MODE_ENUM,
+          description: 'Optional sandbox permission mode override. Omit to respect the user selection in the UI.',
+        },
+      },
+      required: ['prompt'],
+    },
+    _meta: MODEL_ONLY_META,
+  },
+  {
+    name: 'codex_wait_task',
+    title: 'Wait for Codex Task',
+    description:
+      'Wait up to timeoutSec seconds (default 45, max 55) for a running Codex task to complete, returning its latest status, sessionId, modifiedFiles, recent steps, and final result. If status is still "running", call this tool again.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        runId: { type: 'string', description: 'The runId returned by codex_start_task.' },
+        timeoutSec: {
+          type: 'number',
+          description: 'Max seconds to wait before returning a progress checkpoint (2-55, default 45).',
+        },
+      },
+      required: ['runId'],
+    },
+    _meta: MODEL_ONLY_META,
+  },
+  {
+    name: 'codex_stop_task',
+    title: 'Stop Codex Task',
+    description: 'Stop a currently running Codex task cleanly.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        runId: { type: 'string', description: 'The runId to stop.' },
+      },
+      required: ['runId'],
+    },
+    _meta: MODEL_ONLY_META,
+  },
+  {
+    name: 'codex_get_config',
+    title: 'Get Codex Panel Config',
+    description:
+      'Get the active Codex model, reasoning effort, sandbox permission mode, defaultCwd, and available models currently configured in the panel.',
     inputSchema: {
       type: 'object',
       properties: {},
@@ -1929,13 +1483,15 @@ const TOOLS = [
   {
     name: 'app_get_state',
     title: 'App Get State',
-    description: 'Fetch current config, available models, run list, and active run events for the MCP App UI.',
+    description:
+      'Fetch current active engine config, available models, skills, run list, and active run events for the MCP App UI.',
     inputSchema: {
       type: 'object',
       properties: {
         selectedRunId: { type: 'string' },
         knownRevision: { type: 'number' },
         knownCwd: { type: 'string' },
+        knownProvider: { type: 'string' },
       },
     },
     _meta: APP_ONLY_META,
@@ -1943,10 +1499,13 @@ const TOOLS = [
   {
     name: 'app_save_config',
     title: 'App Save Config',
-    description: 'Persist model, effort, permissionMode, defaultCwd, and followConversationCwd selected in the UI.',
+    description:
+      'Persist activeProvider, the active engine model/effort/permissionMode, defaultCwd, and followConversationCwd selected in the UI. Engine configs never overwrite each other.',
     inputSchema: {
       type: 'object',
       properties: {
+        activeProvider: { type: 'string', enum: ['claude', 'codex'] },
+        provider: { type: 'string', enum: ['claude', 'codex'] },
         model: { type: 'string' },
         effort: { type: 'string' },
         permissionMode: { type: 'string' },
@@ -1971,10 +1530,12 @@ const TOOLS = [
   {
     name: 'app_start_run',
     title: 'App Start Run',
-    description: 'Start or resume a Claude Code run directly from the UI panel.',
+    description:
+      'Start or resume a run directly from the UI panel. When resuming, the provider of the historical run is reused automatically.',
     inputSchema: {
       type: 'object',
       properties: {
+        provider: { type: 'string', enum: ['claude', 'codex'] },
         prompt: { type: 'string' },
         title: { type: 'string' },
         cwd: { type: 'string' },
@@ -2002,7 +1563,7 @@ const TOOLS = [
   {
     name: 'app_stop_run',
     title: 'App Stop Run',
-    description: 'Stop a running Claude Code task from the UI panel.',
+    description: 'Stop a running task from the UI panel.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -2055,21 +1616,24 @@ const TOOLS = [
   {
     name: 'app_reload_models',
     title: 'App Reload Models',
-    description: 'Reload available models from ~/.claude/settings.json.',
+    description: 'Reload available models for the active engine (Claude ~/.claude/settings.json or Codex ~/.codex catalog).',
     inputSchema: {
       type: 'object',
-      properties: {},
+      properties: {
+        provider: { type: 'string', enum: ['claude', 'codex'] },
+      },
     },
     _meta: APP_ONLY_META,
   },
   {
     name: 'app_list_skills',
     title: 'App List Skills',
-    description: 'Discover usable Claude Code skills and slash commands from project and user directories.',
+    description: 'Discover usable skills/commands for the active engine from project and user directories.',
     inputSchema: {
       type: 'object',
       properties: {
         cwd: { type: 'string' },
+        provider: { type: 'string', enum: ['claude', 'codex'] },
         refresh: { type: 'boolean' },
       },
     },
@@ -2125,8 +1689,8 @@ server.setRequestHandler(ListResourcesRequestSchema, async () => ({
   resources: [
     {
       uri: APP_URI,
-      name: 'Claude Code Panel',
-      description: 'Interactive Claude Code control & live execution monitor UI.',
+      name: 'agy-Claude/Codex Panel',
+      description: 'Interactive Claude Code / Codex control & live execution monitor UI.',
       mimeType: APP_MIME,
       _meta: {
         ui: {
@@ -2145,7 +1709,7 @@ server.setRequestHandler(ReadResourceRequestSchema, async (req) => {
   if (fs.existsSync(UI_HTML_PATH)) {
     html = fs.readFileSync(UI_HTML_PATH, 'utf8');
   } else {
-    html = `<!doctype html><html><body style="font-family:sans-serif;padding:16px"><h3>Claude Code UI 尚未构建</h3><p>缺少文件: ${UI_HTML_PATH}</p></body></html>`;
+    html = `<!doctype html><html><body style="font-family:sans-serif;padding:16px"><h3>agy-Claude/Codex UI 尚未构建</h3><p>缺少文件: ${UI_HTML_PATH}</p></body></html>`;
   }
   return {
     contents: [
@@ -2163,18 +1727,112 @@ server.setRequestHandler(ReadResourceRequestSchema, async (req) => {
   };
 });
 
+function providerSkills(providerId, cwd) {
+  return providerFor(providerId).discoverSkills(cwd, currentConfig.defaultCwd);
+}
+
 function buildUiPayload(selectedRunId, convId = '') {
   const resolvedConfig = resolveConfigForConversation(convId);
+  const activeProvider = resolvedConfig.activeProvider;
   const targetId = (selectedRunId && runs.has(selectedRunId) ? selectedRunId : latestRunId) || null;
   const activeRun = targetId ? serializeFullRun(runs.get(targetId)) : null;
   return {
     revision: globalRevision,
+    activeProvider,
     config: resolvedConfig,
-    availableModels: discoveredSettings.availableModels,
-    skills: discoverSkills(resolvedConfig.effectiveCwd),
+    availableModels: discoveredSettings[activeProvider]?.availableModels || [],
+    skills: providerSkills(activeProvider, resolvedConfig.effectiveCwd),
     runs: listRunSummaries(),
     activeRun,
     latestRunId,
+    latestRunIds: latestRunIdsByProvider(),
+  };
+}
+
+function providerConfigPayload(providerId, convId) {
+  const resolvedConfig = resolveConfigForConversation(convId);
+  const cfg = currentConfig.providers[providerId];
+  const meta = providerMeta(providerId);
+  return {
+    provider: providerId,
+    config: {
+      activeProvider: currentConfig.activeProvider,
+      provider: providerId,
+      model: cfg.model,
+      effort: cfg.effort,
+      permissionMode: cfg.permissionMode,
+      defaultCwd: currentConfig.defaultCwd,
+      followConversationCwd: currentConfig.followConversationCwd,
+      effectiveCwd: resolvedConfig.effectiveCwd,
+      conversationCwd: resolvedConfig.conversationCwd,
+      cwdSource: resolvedConfig.cwdSource,
+      conversationId: resolvedConfig.conversationId,
+      availableModes: Array.from(meta.validModes),
+      availableEfforts: Array.from(meta.validEfforts),
+    },
+    availableModels: discoveredSettings[providerId]?.availableModels || [],
+  };
+}
+
+function waitSummary(run) {
+  const recentTools = run.events
+    .filter((e) => e.kind === 'tool_use')
+    .slice(-8)
+    .map((e) => `${e.name}: ${e.summary}`);
+
+  return {
+    runId: run.id,
+    provider: run.provider || 'claude',
+    status: run.status,
+    liveStatus: run.liveStatus,
+    sessionId: run.sessionId,
+    model: run.model,
+    effort: run.effort,
+    permissionMode: run.permissionMode,
+    numTurns: run.numTurns,
+    elapsedMs: run.status === 'running' ? Date.now() - run.startedAt : run.durationMs,
+    modifiedFiles: run.modifiedFiles,
+    recentTools,
+    error: run.error,
+    resultText: run.status === 'running' ? '' : truncateText(run.resultText, 6000),
+  };
+}
+
+function startProviderTask({ provider, args, convId }) {
+  if (!args.prompt || typeof args.prompt !== 'string') {
+    return {
+      isError: true,
+      content: [{ type: 'text', text: 'Missing required argument: prompt' }],
+    };
+  }
+  if (args.cwd && convId) {
+    recordConversationCwd(convId, args.cwd);
+  }
+  // Switching to the engine being launched lets the user watch the live stream immediately.
+  saveConfig({ activeProvider: provider });
+  const resolvedConfig = resolveConfigForConversation(convId);
+  const run = startRun({
+    provider,
+    prompt: args.prompt,
+    title: args.title,
+    cwd: args.cwd || resolvedConfig.effectiveCwd,
+    resumeSessionId: args.resumeSessionId,
+    model: args.model,
+    effort: args.effort,
+    permissionMode: args.permissionMode,
+    source: 'antigravity',
+  });
+  const payload = buildUiPayload(run.id, convId);
+  const label = providerMeta(provider).label;
+  const waitTool = provider === 'codex' ? 'codex_wait_task' : 'claude_wait_task';
+  return {
+    content: [
+      {
+        type: 'text',
+        text: `已派发任务给 ${label}（runId: ${run.id}，模型: ${run.model}，强度: ${run.effort}，权限模式: ${run.permissionMode}，目录: ${run.cwd}）。用户可在 agy-Claude/Codex 侧边栏实时查看执行过程。请调用 ${waitTool}(runId="${run.id}") 等待完成。`,
+      },
+    ],
+    structuredContent: payload,
   };
 }
 
@@ -2183,30 +1841,46 @@ server.setRequestHandler(CallToolRequestSchema, async (req, extra) => {
   const args = req.params.arguments || {};
   const convId = getRequestConversationId(req, extra);
 
-  if (name === 'open_claude_panel') {
-    discoveredSettings = readClaudeUserSettings();
-    const payload = buildUiPayload(args.runId, convId);
+  // ---------------- Unified entrypoint ----------------
+  if (name === 'open_panel') {
+    const explicitProvider = isProviderId(args.provider) ? args.provider : null;
+    const focusRun = args.runId && runs.has(args.runId) ? runs.get(args.runId) : null;
+
+    let nextProvider = explicitProvider;
+    if (!nextProvider && focusRun && isProviderId(focusRun.provider)) {
+      nextProvider = focusRun.provider;
+    }
+    if (nextProvider && nextProvider !== currentConfig.activeProvider) {
+      saveConfig({ activeProvider: nextProvider });
+    }
+    reloadDiscoveredSettings(currentConfig.activeProvider);
+
+    // Without an explicit runId, focus the active engine's most recent run (or its empty state).
+    let selectedId = args.runId || null;
+    if (!selectedId) {
+      selectedId = latestRunIdForProvider(currentConfig.activeProvider);
+    }
+
+    const payload = buildUiPayload(selectedId, convId);
     const activeText = payload.activeRun
       ? `当前任务: ${payload.activeRun.title} (${payload.activeRun.status})`
       : '当前无活动任务';
+    const label = providerMeta(currentConfig.activeProvider).label;
     return {
       content: [
         {
           type: 'text',
-          text: `Claude Code 面板已就绪。模型: ${payload.config.model} | 思考强度: ${payload.config.effort} | 权限模式: ${payload.config.permissionMode} | 目录: ${payload.config.effectiveCwd} | ${activeText}`,
+          text: `agy-Claude/Codex 面板已就绪。引擎: ${label} | 模型: ${payload.config.model} | 强度: ${payload.config.effort} | 权限模式: ${payload.config.permissionMode} | 目录: ${payload.config.effectiveCwd} | ${activeText}`,
         },
       ],
       structuredContent: payload,
     };
   }
 
+  // ---------------- Claude model tools ----------------
   if (name === 'claude_get_config') {
-    discoveredSettings = readClaudeUserSettings();
-    const resolvedConfig = resolveConfigForConversation(convId);
-    const data = {
-      config: resolvedConfig,
-      availableModels: discoveredSettings.availableModels,
-    };
+    reloadDiscoveredSettings('claude');
+    const data = providerConfigPayload('claude', convId);
     return {
       content: [{ type: 'text', text: JSON.stringify(data, null, 2) }],
       structuredContent: data,
@@ -2214,39 +1888,10 @@ server.setRequestHandler(CallToolRequestSchema, async (req, extra) => {
   }
 
   if (name === 'claude_start_task') {
-    if (!args.prompt || typeof args.prompt !== 'string') {
-      return {
-        isError: true,
-        content: [{ type: 'text', text: 'Missing required argument: prompt' }],
-      };
-    }
-    if (args.cwd && convId) {
-      recordConversationCwd(convId, args.cwd);
-    }
-    const resolvedConfig = resolveConfigForConversation(convId);
-    const run = startRun({
-      prompt: args.prompt,
-      title: args.title,
-      cwd: args.cwd || resolvedConfig.effectiveCwd,
-      resumeSessionId: args.resumeSessionId,
-      model: args.model,
-      effort: args.effort,
-      permissionMode: args.permissionMode,
-      source: 'antigravity',
-    });
-    const payload = buildUiPayload(run.id, convId);
-    return {
-      content: [
-        {
-          type: 'text',
-          text: `已派发任务给 Claude Code（runId: ${run.id}，模型: ${run.model}，思考强度: ${run.effort}，权限模式: ${run.permissionMode}，目录: ${run.cwd}）。用户可在 Claude Code 侧边栏实时查看执行过程。请调用 claude_wait_task(runId="${run.id}") 等待完成。`,
-        },
-      ],
-      structuredContent: payload,
-    };
+    return startProviderTask({ provider: 'claude', args, convId });
   }
 
-  if (name === 'claude_wait_task') {
+  if (name === 'claude_wait_task' || name === 'codex_wait_task') {
     const runId = args.runId;
     if (!runId || !runs.has(runId)) {
       return {
@@ -2255,38 +1900,33 @@ server.setRequestHandler(CallToolRequestSchema, async (req, extra) => {
       };
     }
     const run = await waitForRun(runId, args.timeoutSec ?? 45);
-    const recentTools = run.events
-      .filter((e) => e.kind === 'tool_use')
-      .slice(-8)
-      .map((e) => `${e.name}: ${e.summary}`);
-
-    const summaryObj = {
-      runId: run.id,
-      status: run.status,
-      liveStatus: run.liveStatus,
-      sessionId: run.sessionId,
-      model: run.model,
-      effort: run.effort,
-      permissionMode: run.permissionMode,
-      numTurns: run.numTurns,
-      elapsedMs: run.status === 'running' ? Date.now() - run.startedAt : run.durationMs,
-      modifiedFiles: run.modifiedFiles,
-      recentTools,
-      error: run.error,
-      resultText: run.status === 'running' ? '' : truncateText(run.resultText, 6000),
-    };
+    const summaryObj = waitSummary(run);
     return {
       content: [{ type: 'text', text: JSON.stringify(summaryObj, null, 2) }],
       structuredContent: summaryObj,
     };
   }
 
-  if (name === 'claude_stop_task') {
+  if (name === 'claude_stop_task' || name === 'codex_stop_task') {
     const res = stopRun(args.runId);
     return {
       content: [{ type: 'text', text: JSON.stringify(res) }],
       structuredContent: res,
     };
+  }
+
+  // ---------------- Codex model tools ----------------
+  if (name === 'codex_get_config') {
+    reloadDiscoveredSettings('codex');
+    const data = providerConfigPayload('codex', convId);
+    return {
+      content: [{ type: 'text', text: JSON.stringify(data, null, 2) }],
+      structuredContent: data,
+    };
+  }
+
+  if (name === 'codex_start_task') {
+    return startProviderTask({ provider: 'codex', args, convId });
   }
 
   // ---------------- App-only handlers ----------------
@@ -2295,11 +1935,13 @@ server.setRequestHandler(CallToolRequestSchema, async (req, extra) => {
     const targetId = args.selectedRunId || latestRunId;
     const anyRunning = Array.from(runs.values()).some((r) => r.status === 'running');
     const cwdSame = !args.knownCwd || args.knownCwd === resolvedConfig.effectiveCwd;
+    const providerSame = !args.knownProvider || args.knownProvider === currentConfig.activeProvider;
     if (
       typeof args.knownRevision === 'number' &&
       args.knownRevision === globalRevision &&
       !anyRunning &&
       cwdSame &&
+      providerSame &&
       (!args.selectedRunId || args.selectedRunId === targetId)
     ) {
       return {
@@ -2316,17 +1958,24 @@ server.setRequestHandler(CallToolRequestSchema, async (req, extra) => {
 
   if (name === 'app_save_config') {
     const prevEffective = resolveConfigForConversation(convId).effectiveCwd;
+    const prevProvider = currentConfig.activeProvider;
     saveConfig(args);
     const resolvedConfig = resolveConfigForConversation(convId);
     if (resolvedConfig.effectiveCwd !== prevEffective) {
       workspaceIndexCache.clear();
     }
+    if (resolvedConfig.activeProvider !== prevProvider) {
+      reloadDiscoveredSettings(resolvedConfig.activeProvider);
+    }
     globalRevision += 1;
     return {
       content: [{ type: 'text', text: 'saved' }],
       structuredContent: {
+        activeProvider: resolvedConfig.activeProvider,
         config: resolvedConfig,
-        skills: discoverSkills(resolvedConfig.effectiveCwd),
+        availableModels: discoveredSettings[resolvedConfig.activeProvider]?.availableModels || [],
+        skills: providerSkills(resolvedConfig.activeProvider, resolvedConfig.effectiveCwd),
+        latestRunIds: latestRunIdsByProvider(),
         revision: globalRevision,
       },
     };
@@ -2355,7 +2004,7 @@ server.setRequestHandler(CallToolRequestSchema, async (req, extra) => {
           canceled: false,
           path: picked.path,
           config: resolvedConfig,
-          skills: discoverSkills(resolvedConfig.effectiveCwd),
+          skills: providerSkills(resolvedConfig.activeProvider, resolvedConfig.effectiveCwd),
           revision: globalRevision,
         },
       };
@@ -2376,8 +2025,23 @@ server.setRequestHandler(CallToolRequestSchema, async (req, extra) => {
         content: [{ type: 'text', text: '请输入任务内容或添加附件' }],
       };
     }
+
+    // Resuming must stay on the engine that produced the session, otherwise the wrong CLI
+    // would be asked to resume an unknown thread.
+    let provider = isProviderId(args.provider) ? args.provider : currentConfig.activeProvider;
+    if (!isProviderId(args.provider) && args.resumeSessionId) {
+      const sourceRun = Array.from(runs.values()).find((r) => r.sessionId === args.resumeSessionId);
+      if (sourceRun && isProviderId(sourceRun.provider)) {
+        provider = sourceRun.provider;
+      }
+    }
+    if (provider !== currentConfig.activeProvider) {
+      saveConfig({ activeProvider: provider });
+    }
+
     const resolvedConfig = resolveConfigForConversation(convId);
     const run = startRun({
+      provider,
       prompt: promptStr,
       title: args.title,
       cwd: args.cwd || resolvedConfig.effectiveCwd,
@@ -2419,11 +2083,15 @@ server.setRequestHandler(CallToolRequestSchema, async (req, extra) => {
   }
 
   if (name === 'app_refresh_plugin') {
-    // 1) Always refresh in-process data (models, Claude commands/skills).
-    discoveredSettings = readClaudeUserSettings();
+    // 1) Always refresh in-process data (models, commands/skills) for both engines.
+    reloadDiscoveredSettings();
     workspaceIndexCache.clear();
     const resolvedConfig = resolveConfigForConversation(convId);
-    await probeClaudeCommands(resolvedConfig.effectiveCwd, true).catch(() => null);
+    if (resolvedConfig.activeProvider === 'claude') {
+      await providerFor('claude')
+        .probeCommands(resolvedConfig.effectiveCwd, true)
+        .catch(() => null);
+    }
     globalRevision += 1;
     // 2) Optionally ask the host to restart this server process.
     const status = getPluginStatus();
@@ -2456,7 +2124,8 @@ server.setRequestHandler(CallToolRequestSchema, async (req, extra) => {
   }
 
   if (name === 'app_reload_models') {
-    discoveredSettings = readClaudeUserSettings();
+    const providerId = isProviderId(args.provider) ? args.provider : currentConfig.activeProvider;
+    reloadDiscoveredSettings(providerId);
     globalRevision += 1;
     const payload = buildUiPayload(null, convId);
     return {
@@ -2466,13 +2135,18 @@ server.setRequestHandler(CallToolRequestSchema, async (req, extra) => {
   }
 
   if (name === 'app_list_skills') {
+    const providerId = isProviderId(args.provider) ? args.provider : currentConfig.activeProvider;
     const skillsCwd = args.cwd || resolveConfigForConversation(convId).effectiveCwd;
     // Wait for Claude's own command list (cached unless refresh requested); never fail on probe errors.
-    await probeClaudeCommands(skillsCwd, Boolean(args.refresh)).catch(() => null);
-    const skills = discoverSkills(skillsCwd);
+    if (providerId === 'claude') {
+      await providerFor('claude')
+        .probeCommands(skillsCwd, Boolean(args.refresh))
+        .catch(() => null);
+    }
+    const skills = providerSkills(providerId, skillsCwd);
     return {
       content: [{ type: 'text', text: 'ok' }],
-      structuredContent: { skills },
+      structuredContent: { provider: providerId, skills },
     };
   }
 
@@ -2527,6 +2201,6 @@ async function main() {
 }
 
 main().catch((err) => {
-  process.stderr.write(`claude-code-runner fatal: ${err?.stack || err}\n`);
+  process.stderr.write(`agy-claude-codex-runner fatal: ${err?.stack || err}\n`);
   process.exit(1);
 });

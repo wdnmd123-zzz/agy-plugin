@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
- * Antigravity SessionStart & PreInvocation hook for agy-claude:
+ * Antigravity SessionStart & PreInvocation hook for agy-claude-codex:
  * Records the active Antigravity conversation's working directory into PLUGIN_DATA
- * so the agy-claude MCP server can follow each conversation's workspace automatically.
+ * so the agy-claude-codex MCP server can follow each conversation's workspace automatically.
  */
 
 import fs from 'node:fs';

@@ -9,6 +9,7 @@ import {
 import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -1469,6 +1470,100 @@ async function waitForRun(runId, timeoutSec = 45) {
 }
 
 // ---------------------------------------------------------------------------
+// Plugin self-management: status + host-assisted restart (RefreshMcpServers)
+// ---------------------------------------------------------------------------
+
+const PLUGIN_STARTED_AT = Date.now();
+const WATCHED_PLUGIN_FILES = [
+  path.join(PLUGIN_ROOT, 'server', 'index.mjs'),
+  path.join(PLUGIN_ROOT, 'ui', 'dist', 'app.html'),
+];
+
+function fileMtime(p) {
+  try {
+    return fs.statSync(p).mtimeMs;
+  } catch {
+    return 0;
+  }
+}
+
+const loadedFileMtimes = new Map(WATCHED_PLUGIN_FILES.map((p) => [p, fileMtime(p)]));
+
+function readPluginVersion() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(path.join(PLUGIN_ROOT, 'plugin.json'), 'utf8'));
+    return typeof raw.version === 'string' ? raw.version : '';
+  } catch {
+    return '';
+  }
+}
+
+// Namespaced as <plugin>_<server> by the host; "runner" is the key in mcp_config.json.
+function hostServerName() {
+  return process.env.AGY_CLAUDE_MCP_SERVER_NAME || `${path.basename(PLUGIN_ROOT)}_runner`;
+}
+
+function getPluginStatus() {
+  const changed = WATCHED_PLUGIN_FILES.filter((p) => fileMtime(p) > (loadedFileMtimes.get(p) || 0));
+  return {
+    pid: process.pid,
+    version: readPluginVersion(),
+    serverName: hostServerName(),
+    startedAt: PLUGIN_STARTED_AT,
+    serverCodeChanged: changed.some((p) => p.endsWith('index.mjs')),
+    uiChanged: changed.some((p) => p.endsWith('app.html')),
+    uiMtime: fileMtime(WATCHED_PLUGIN_FILES[1]),
+    activeRuns: activeChildren.size,
+    canHostRestart: Boolean(process.env.ANTIGRAVITY_LS_ADDRESS && process.env.ANTIGRAVITY_CSRF_TOKEN),
+    customizationLink: `customization://${path.basename(PLUGIN_ROOT)}`,
+  };
+}
+
+// Ask the Antigravity language server (documented RefreshMcpServers RPC) to restart just this
+// MCP server. Uses only the address/CSRF token the host itself put in our environment. The call
+// is deferred so this tool result reaches the panel before the process is replaced.
+function scheduleHostRestart() {
+  const addr = process.env.ANTIGRAVITY_LS_ADDRESS;
+  const token = process.env.ANTIGRAVITY_CSRF_TOKEN;
+  if (!addr || !token) {
+    return { scheduled: false, reason: '宿主未向服务进程提供刷新接口凭据（ANTIGRAVITY_LS_ADDRESS / CSRF）' };
+  }
+  let hostname = addr;
+  let port = 80;
+  const m = addr.match(/^(?:https?:\/\/)?([^/:]+)(?::(\d+))?/);
+  if (m) {
+    hostname = m[1];
+    port = m[2] ? Number(m[2]) : 80;
+  }
+  const body = JSON.stringify({ serverName: hostServerName() });
+  setTimeout(() => {
+    const req = http.request(
+      {
+        hostname,
+        port,
+        method: 'POST',
+        path: '/exa.language_server_pb.LanguageServerService/RefreshMcpServers',
+        headers: {
+          'Content-Type': 'application/json',
+          'Content-Length': Buffer.byteLength(body),
+          'x-codeium-csrf-token': token,
+        },
+        timeout: 15000,
+      },
+      (res) => {
+        res.resume();
+        if (res.statusCode && res.statusCode >= 400) {
+          process.stderr.write(`[agy-claude] RefreshMcpServers HTTP ${res.statusCode}\n`);
+        }
+      }
+    );
+    req.on('error', (err) => process.stderr.write(`[agy-claude] RefreshMcpServers failed: ${err.message}\n`));
+    req.end(body);
+  }, 400);
+  return { scheduled: true, serverName: hostServerName() };
+}
+
+// ---------------------------------------------------------------------------
 // MCP Server definition
 // ---------------------------------------------------------------------------
 
@@ -1685,6 +1780,26 @@ const TOOLS = [
         runId: { type: 'string' },
       },
       required: ['runId'],
+    },
+    _meta: APP_ONLY_META,
+  },
+  {
+    name: 'app_get_plugin_status',
+    title: 'App Get Plugin Status',
+    description: 'Report MCP server process info and whether on-disk plugin files changed since start.',
+    inputSchema: { type: 'object', properties: {} },
+    _meta: APP_ONLY_META,
+  },
+  {
+    name: 'app_refresh_plugin',
+    title: 'App Refresh Plugin',
+    description:
+      'Reload models/skills, then ask the Antigravity host to restart this MCP server so updated plugin code takes effect.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        restartServer: { type: 'boolean' },
+      },
     },
     _meta: APP_ONLY_META,
   },
@@ -1996,6 +2111,29 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
     return {
       content: [{ type: 'text', text: 'deleted' }],
       structuredContent: payload,
+    };
+  }
+
+  if (name === 'app_get_plugin_status') {
+    const status = getPluginStatus();
+    return {
+      content: [{ type: 'text', text: 'ok' }],
+      structuredContent: { status },
+    };
+  }
+
+  if (name === 'app_refresh_plugin') {
+    // 1) Always refresh in-process data (models, Claude commands/skills).
+    discoveredSettings = readClaudeUserSettings();
+    workspaceIndexCache.clear();
+    await probeClaudeCommands(currentConfig.defaultCwd, true).catch(() => null);
+    globalRevision += 1;
+    // 2) Optionally ask the host to restart this server process.
+    const status = getPluginStatus();
+    const restart = args.restartServer === false ? { scheduled: false, reason: 'skipped' } : scheduleHostRestart();
+    return {
+      content: [{ type: 'text', text: restart.scheduled ? 'restarting' : 'reloaded' }],
+      structuredContent: { status, restart },
     };
   }
 

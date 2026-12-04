@@ -50,6 +50,10 @@ const state = {
   isNewDraft: false,
   historyOpen: false,
   settingsOpen: false,
+  pluginStatus: null,
+  pluginBusy: false,
+  pluginConfirmUntil: 0,
+  uiMtimeAtLoad: 0,
   openPopover: null, // 'model' | 'mode' | 'extra' | 'context' | 'slash' | null
   slashQuery: '',
   slashRange: null, // { start, end }
@@ -80,6 +84,9 @@ const els = {
   historyDrawer: document.getElementById('historyDrawer'),
   settingsDrawer: document.getElementById('settingsDrawer'),
   btnSaveCwd: document.getElementById('btnSaveCwd'),
+  pluginStatusLine: document.getElementById('pluginStatusLine'),
+  btnPluginSwitch: document.getElementById('btnPluginSwitch'),
+  btnPluginRefresh: document.getElementById('btnPluginRefresh'),
   toast: document.getElementById('toast'),
   runStrip: document.getElementById('runStrip'),
   runSourceTag: document.getElementById('runSourceTag'),
@@ -347,6 +354,187 @@ function renderSettingsDrawer() {
     els.cwdInput.value = state.config.defaultCwd || '';
   }
 }
+
+// ---- Plugin / MCP service management (settings drawer) ----
+
+function renderPluginStatus() {
+  const s = state.pluginStatus;
+  if (!s) {
+    els.pluginStatusLine.textContent = '服务状态未知（可能正在重启）';
+  } else {
+    const up = formatDuration(Date.now() - s.startedAt);
+    const parts = [`运行中${s.version ? ' · v' + escapeHtml(s.version) : ''} · PID ${s.pid} · 已运行 ${up}`];
+    if (s.activeRuns > 0) parts.push(`${s.activeRuns} 个任务运行中`);
+    let html = parts.join(' · ');
+    if (s.serverCodeChanged || s.uiChanged) {
+      html += `<br><span class="warn">磁盘上的插件文件已更新，点“刷新插件”即可应用</span>`;
+    }
+    if (!s.canHostRestart) {
+      html += `<br>服务无法自行重启：服务代码有更新时，“刷新插件”会请 Antigravity 在对话里代为重启`;
+    }
+    els.pluginStatusLine.innerHTML = html;
+  }
+  els.btnPluginRefresh.disabled = state.pluginBusy;
+}
+
+async function loadPluginStatus() {
+  try {
+    const res = await callServer('app_get_plugin_status');
+    state.pluginStatus = res?.status || null;
+    if (state.pluginStatus && !state.uiMtimeAtLoad) state.uiMtimeAtLoad = state.pluginStatus.uiMtime || 0;
+  } catch {
+    state.pluginStatus = null;
+  }
+  renderPluginStatus();
+}
+
+// Replace the running panel document with the freshly built UI (no manual panel close/open).
+async function swapToLatestUi() {
+  const res = await app.readServerResource({ uri: 'ui://agy-claude/app.html' });
+  const html = res?.contents?.[0]?.text;
+  if (typeof html !== 'string' || html.length < 5000 || !html.includes('<html')) {
+    throw new Error('读取新版界面失败');
+  }
+  clearTimeout(state.pollTimer);
+  showToast('正在加载新版界面…');
+  setTimeout(() => {
+    document.open();
+    document.write(html);
+    document.close();
+  }, 350);
+}
+
+async function waitForServerRestart(oldPid, timeoutMs) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 1000));
+    try {
+      const st = (await callServer('app_get_plugin_status'))?.status;
+      if (st && st.pid !== oldPid) {
+        state.pluginStatus = st;
+        return true;
+      }
+    } catch {
+      // server is restarting; keep waiting
+    }
+  }
+  return false;
+}
+
+// The panel's server process has no credentials to restart itself, so ask the Antigravity agent
+// in the owning conversation to run the documented RefreshMcpServers call from its terminal.
+async function askAgentToRestartServer(serverName) {
+  const canMessage = Boolean(app.getHostCapabilities?.()?.message);
+  if (!canMessage) return false;
+  try {
+    await app.sendMessage({
+      role: 'user',
+      content: [
+        {
+          type: 'text',
+          text:
+            `请重启 agy-claude 插件的 MCP 服务（serverName: ${serverName}），让已更新的代码生效。` +
+            '在终端按官方文档调用语言服务的 RefreshMcpServers（使用环境变量 ANTIGRAVITY_LS_ADDRESS 和 ' +
+            'ANTIGRAVITY_CSRF_TOKEN），完成后一句话告知即可，不需要其它操作。',
+        },
+      ],
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function refreshPlugin() {
+  if (state.pluginBusy) return;
+  const before = state.pluginStatus;
+  if (before?.activeRuns > 0 && Date.now() > state.pluginConfirmUntil) {
+    state.pluginConfirmUntil = Date.now() + 6000;
+    showToast(`有 ${before.activeRuns} 个任务运行中，重启会中断它们；6 秒内再点一次确认`);
+    return;
+  }
+  state.pluginConfirmUntil = 0;
+  state.pluginBusy = true;
+  els.btnPluginRefresh.textContent = '刷新中…';
+  renderPluginStatus();
+  try {
+    const res = await callServer('app_refresh_plugin', { restartServer: true });
+    const restart = res?.restart;
+    const oldPid = before?.pid ?? res?.status?.pid;
+    const codeChanged = Boolean(res?.status?.serverCodeChanged);
+    let restarted = false;
+    let waitedForAgent = false;
+
+    if (restart?.scheduled) {
+      showToast('已请求宿主重启 MCP 服务…');
+      restarted = await waitForServerRestart(oldPid, 25000);
+    } else if (codeChanged) {
+      // Server code on disk is newer than what is running: a restart is really needed.
+      if (await askAgentToRestartServer(res?.status?.serverName || 'agy-claude_runner')) {
+        waitedForAgent = true;
+        els.btnPluginRefresh.textContent = '等待重启…';
+        showToast('已请 Antigravity 代为重启服务，完成后会自动应用');
+        restarted = await waitForServerRestart(oldPid, 120000);
+      }
+    }
+
+    try {
+      applyPayload(await callServer('app_reload_models'));
+    } catch {
+      // ignore
+    }
+    await refreshSkills(false);
+    await loadPluginStatus();
+
+    const uiNew = state.pluginStatus && state.uiMtimeAtLoad && state.pluginStatus.uiMtime !== state.uiMtimeAtLoad;
+    if (restarted) {
+      showToast(uiNew ? '服务已重启，正在应用新版界面' : '服务已重启，插件已刷新');
+    } else if (restart?.scheduled || waitedForAgent) {
+      showToast('未检测到服务重启；若更新未生效，请在 Customizations 关闭再开启插件');
+    } else if (codeChanged) {
+      showToast('服务代码有更新但无法自动重启：请在 Customizations 关闭再开启插件');
+    } else {
+      showToast(uiNew ? '已刷新，正在应用新版界面' : '已刷新模型与 Skill，插件已是最新');
+    }
+    if (uiNew) {
+      await swapToLatestUi();
+    }
+  } catch (err) {
+    showToast('刷新失败: ' + (err?.message || err));
+  } finally {
+    state.pluginBusy = false;
+    els.btnPluginRefresh.textContent = '↻ 刷新插件';
+    renderPluginStatus();
+  }
+}
+
+async function openMcpSwitch() {
+  const link = state.pluginStatus?.customizationLink || 'customization://agy-claude';
+  const canMessage = Boolean(app.getHostCapabilities?.()?.message);
+  if (canMessage) {
+    try {
+      await app.sendMessage({
+        role: 'user',
+        content: [{ type: 'text', text: `请给我 agy-claude 插件的开关入口：[agy-claude](${link})` }],
+      });
+      showToast('已在对话中发出开关入口，点击其中链接即可开启/关闭');
+      return;
+    } catch {
+      // fall through to manual hint
+    }
+  }
+  showToast('请在 Antigravity：设置 → Customizations → agy-claude 中开启/关闭');
+}
+
+els.btnPluginRefresh.addEventListener('click', (e) => {
+  e.stopPropagation();
+  refreshPlugin();
+});
+
+els.btnPluginSwitch.addEventListener('click', (e) => {
+  e.stopPropagation();
+  openMcpSwitch();
+});
 
 function renderAttachments() {
   const list = state.attachments;
@@ -1428,6 +1616,7 @@ els.btnSettings.addEventListener('click', (e) => {
   if (state.settingsOpen) {
     els.cwdInput.value = state.config.defaultCwd || '';
     els.cwdInput.focus();
+    loadPluginStatus();
   }
 });
 
@@ -1713,6 +1902,7 @@ async function boot() {
 
   schedulePoll(1000);
   setInterval(updateLiveClock, 1000);
+  loadPluginStatus();
 }
 
 boot().catch((err) => {

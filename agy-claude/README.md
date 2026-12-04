@@ -55,7 +55,7 @@ npm install
 npm run build:ui   # 将 ui/template.html + ui/src/app.js 打包为单文件 ui/dist/app.html
 ```
 
-修改前端重新执行 `npm run build:ui` 后，关闭再重新打开 `agy-claude` 侧边栏即可热更新；修改 `server/index.mjs` 后在 Antigravity 的 MCP Servers 设置中重启 `agy-claude_runner` 即可。
+修改前端重新执行 `npm run build:ui` 后，在面板右上角 ⚙ 设置里点 **“↻ 刷新插件”** 即可热加载新界面，无需关闭再打开面板；修改 `server/index.mjs` 后同样点“刷新插件”：服务进程无法自行重启（宿主没有把刷新接口凭据交给它），所以面板会在对话里请 Antigravity 代为调用官方 `RefreshMcpServers`；也可以手动在 MCP Servers 设置中重启 `agy-claude_runner`。设置里的 **“MCP 开关…”** 会在对话里给出该插件在 Customizations 页面的开关链接（MCP 服务的开启/关闭由宿主控制）。
 
 ## License
 

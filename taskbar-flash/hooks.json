@@ -1,0 +1,11 @@
+{
+  "taskbar-flash": {
+    "Stop": [
+      {
+        "type": "command",
+        "command": ".\\flash-taskbar.exe",
+        "timeout": 5
+      }
+    ]
+  }
+}

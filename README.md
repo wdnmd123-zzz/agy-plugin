@@ -8,6 +8,7 @@
 | :--- | :--- | :--- | :--- |
 | [`agy-claude/`](./agy-claude) | **agy-claude** | Antigravity 规划验收 + 本机 Claude Code 执行协作插件：内置类 VS Code 侧边栏 UI（模型/5 档思考强度/权限模式选择、实时思考与工具调用流、停止与续聊）+ `useClaude` 编排 Skill。 | Node.js 20+、`claude` CLI、`npm install` |
 | [`agy-pulse/`](./agy-pulse) | **agy-pulse** | 防静默进度提醒插件：带右侧边栏控制面板（Sidecar UI），一键开关、阈值调节、主题切换与静默状态监测，防止深思考模型在长工具链中长时间静默。 | 零外部依赖（Node.js 标准库） |
+| [`taskbar-flash/`](./taskbar-flash) | **Taskbar Flash** | Windows 专用：Antigravity 窗口在后台/最小化时，Agent 任务完成（`Stop` Hook）后让任务栏图标橙色闪烁，直到切回窗口；自动跳过用户取消、仍有后台任务等情况。 | 仅 Windows（自带编译好的 `flash-taskbar.exe`，可用 `csc.exe` 重新编译） |
 
 ---
 
@@ -28,6 +29,9 @@ npm install --omit=dev
 
 # 3. 按需安装 agy-pulse（零依赖，复制即生效）
 Copy-Item -Recurse -Force ".\agy-plugin\agy-pulse" "$env:USERPROFILE\.gemini\config\plugins\agy-pulse"
+
+# 4. 按需安装 taskbar-flash（仅 Windows，复制即生效）
+Copy-Item -Recurse -Force ".\agy-plugin\taskbar-flash" "$env:USERPROFILE\.gemini\config\plugins\taskbar-flash"
 ```
 
 ### macOS / Linux
@@ -47,6 +51,7 @@ cp -R ./agy-plugin/agy-pulse ~/.gemini/config/plugins/agy-pulse
 安装完成后无需重启 Antigravity，新插件会自动被发现；详情见各子目录 README：
 - [agy-claude 使用说明](./agy-claude/README.md)
 - [agy-pulse 使用说明](./agy-pulse/README.md)
+- [taskbar-flash 使用说明](./taskbar-flash/README.md)
 
 ## License
 

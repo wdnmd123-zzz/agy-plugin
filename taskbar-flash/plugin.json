@@ -1,0 +1,6 @@
+{
+  "name": "taskbar-flash",
+  "displayName": "Taskbar Flash",
+  "version": "1.0.0",
+  "description": "Flashes the Antigravity Windows taskbar icon orange when an agent task completes while the window is in the background."
+}

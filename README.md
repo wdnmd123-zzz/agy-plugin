@@ -50,8 +50,10 @@ cp -R ./agy-plugin/agy-claude-codex/. ~/.gemini/config/plugins/agy-claude-codex/
 cp -R ./agy-plugin/agy-pulse ~/.gemini/config/plugins/agy-pulse
 ```
 
-- **在 Antigravity 内让 AI 安装**：按子目录 README 会自动调用 `RefreshMcpServers` 热拉起 MCP 服务，完成后按 **`Ctrl + R`**（macOS 为 **`Cmd + R`**）重载窗口即可同步图标与「自定义 → 已安装」列表（无需退出重启软件）；
-- **在外部终端或由外部 AI 首次安装**：复制后仅重载窗口会让 MCP 页一直显示 `Starting...` 转圈，**直接重启 Antigravity** 即可生效。
+> [!WARNING]
+> **关于 `agy-claude-codex` 的生效方式（重要）**
+> - **非 Antigravity (AGY) 环境安装（外部终端、Claude Code、Codex、Cursor 等）**：文件复制完成后**必须完全退出并重启 Antigravity**。切勿仅按 `Ctrl + R` / `Cmd + R` 重载窗口，否则「已安装」里可见但 MCP 标签页会一直 `Starting...` 转圈、右侧插件栏不会出现。
+> - **在 Antigravity 自身对话内安装**：请按 [agy-Claude/Codex 安装指引](./agy-claude-codex/README.md#安装) 执行，仅当步骤 5 自动调用 `RefreshMcpServers` 并输出 `HOT_RELOAD_OK` 时，才可免重启（按 `Ctrl + R` / `Cmd + R` 重载窗口即可）。
 
 详情见各子目录 README：
 - [agy-Claude/Codex 使用说明](./agy-claude-codex/README.md)

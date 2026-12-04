@@ -355,19 +355,190 @@ function discoverSkills(cwd) {
 
   skills.sort((a, b) => a.name.localeCompare(b.name));
 
-  // Built-in panel/CLI commands appended at the end if not shadowed
-  const builtins = [
-    { name: 'clear', command: '/clear', description: '清空当前上下文，新建独立会话', source: 'builtin', action: 'new' },
-    { name: 'compact', command: '/compact', description: '压缩当前会话上下文以节省 token', source: 'builtin' },
-  ];
-  for (const b of builtins) {
-    if (!seen.has(b.name)) {
-      seen.add(b.name);
-      skills.push(b);
-    }
+  // Built-in commands / bundled skills: prefer the list Claude Code itself reports in its
+  // stream-json `init` event (authoritative, version-aware); fall back to a static list.
+  const reported = getReportedClaude(effCwd);
+  const builtinNames = reported ? reported.commands : FALLBACK_BUILTIN_COMMANDS;
+  const terminalOnly = new Set(reported ? reported.terminal : FALLBACK_TERMINAL_ONLY);
+  const builtins = [];
+  for (const rawName of builtinNames) {
+    const name = String(rawName || '').trim();
+    if (!name || name.startsWith('__') || terminalOnly.has(name) || seen.has(name)) continue;
+    seen.add(name);
+    builtins.push({
+      name,
+      command: `/${name}`,
+      description: BUILTIN_DESCRIPTIONS[name] || (reported?.skills?.has(name) ? 'Claude Code 内置 Skill' : 'Claude Code 内置命令'),
+      source: 'builtin',
+      ...(name === 'clear' ? { action: 'new', description: BUILTIN_DESCRIPTIONS.clear } : {}),
+    });
+  }
+  builtins.sort((a, b) => a.name.localeCompare(b.name));
+  skills.push(...builtins);
+
+  // Refresh Claude's reported list in the background when stale (non-blocking).
+  if (!reported || Date.now() - reported.ts > CLAUDE_PROBE_TTL_MS) {
+    probeClaudeCommands(effCwd).catch(() => {});
   }
 
   return skills;
+}
+
+// ---- Claude Code built-in command discovery -------------------------------
+
+const CLAUDE_PROBE_TTL_MS = 10 * 60 * 1000;
+const FALLBACK_BUILTIN_COMMANDS = [
+  'clear', 'compact', 'context', 'cost', 'usage', 'init', 'review', 'security-review',
+  'model', 'effort', 'config', 'mcp', 'agents', 'rename', 'recap', 'goal', 'insights',
+  'simplify', 'debug', 'batch', 'loop', 'verify', 'code-review', 'deep-research',
+];
+const FALLBACK_TERMINAL_ONLY = ['doctor', 'color', 'focus', 'reload-plugins'];
+const BUILTIN_DESCRIPTIONS = {
+  clear: '清空当前上下文，新建独立会话',
+  compact: '压缩当前会话上下文以节省 token',
+  context: '查看当前上下文占用情况',
+  cost: '查看本次会话花费',
+  usage: '查看用量与额度',
+  init: '分析项目并生成 CLAUDE.md',
+  review: '审查 Pull Request / 当前改动',
+  'security-review': '对当前改动做安全审查',
+  'code-review': '对代码改动做深入审查',
+  simplify: '审查并精简最近改动的代码',
+  debug: '协助排查并调试问题',
+  batch: '拆分大型任务并批量并行执行',
+  loop: '按间隔循环执行某个提示或命令',
+  verify: '验证最近的改动是否正确',
+  'deep-research': '深度调研并输出带来源的报告',
+  dataviz: '生成数据可视化',
+  'update-config': '通过对话修改 Claude Code 配置 (settings.json)',
+  'fewer-permission-prompts': '根据历史记录减少权限确认弹窗',
+  'claude-api': '构建/调试基于 Claude API 的应用',
+  model: '查看或切换模型',
+  effort: '查看或调整思考强度',
+  config: '查看或修改配置',
+  mcp: '管理 MCP 服务器',
+  agents: '管理子 Agent',
+  'list-agents': '列出可用的子 Agent',
+  rename: '重命名当前会话',
+  recap: '总结当前会话进展',
+  goal: '设定并追踪目标',
+  insights: '生成使用洞察报告',
+  autocompact: '配置自动压缩上下文',
+  'output-style': '切换输出风格',
+  fast: '切换 Fast 模式',
+  'reload-skills': '重新加载 Skill',
+  'auto-mode-setup': '配置 Auto 模式',
+  'team-onboarding': '团队上手引导',
+  run: '运行工作流/技能',
+  'workflow-authoring': '编写工作流',
+  'plugin-authoring': '编写 Claude Code 插件',
+  'run-skill-generator': '生成可运行的 Skill',
+  'workflow-launch-exec': '启动工作流执行',
+  heapdump: '导出堆快照用于诊断',
+};
+
+const claudeReportedCache = new Map(); // normalized cwd -> { ts, commands, skills:Set, terminal }
+let lastReportedClaude = null;
+const claudeProbeInflight = new Map();
+
+function normCwdKey(cwd) {
+  return String(cwd || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+}
+
+function getReportedClaude(cwd) {
+  return claudeReportedCache.get(normCwdKey(cwd)) || lastReportedClaude || null;
+}
+
+function recordClaudeInit(obj, cwd) {
+  if (!obj || !Array.isArray(obj.slash_commands)) return;
+  const entry = {
+    ts: Date.now(),
+    commands: obj.slash_commands.filter((x) => typeof x === 'string'),
+    skills: new Set(Array.isArray(obj.skills) ? obj.skills.filter((x) => typeof x === 'string') : []),
+    terminal: Array.isArray(obj.terminal_slash_commands)
+      ? obj.terminal_slash_commands.filter((x) => typeof x === 'string')
+      : FALLBACK_TERMINAL_ONLY,
+  };
+  claudeReportedCache.set(normCwdKey(cwd || obj.cwd), entry);
+  lastReportedClaude = entry;
+  globalRevision += 1;
+}
+
+// Spawn `claude -p` just long enough to read its `init` event (emitted before any model
+// request), then kill it. A local slash command is used as stdin so no model call is needed.
+function probeClaudeCommands(cwd, force = false) {
+  const key = normCwdKey(cwd);
+  const cached = claudeReportedCache.get(key);
+  if (!force && cached && Date.now() - cached.ts < CLAUDE_PROBE_TTL_MS) return Promise.resolve(cached);
+  if (claudeProbeInflight.has(key)) return claudeProbeInflight.get(key);
+
+  const p = new Promise((resolve) => {
+    const cli = findClaudeExecutable();
+    const workDir = cwd && fs.existsSync(cwd) ? cwd : process.cwd();
+    let child;
+    let done = false;
+    let buf = '';
+    const finish = (val) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      try {
+        if (child) {
+          if (process.platform === 'win32' && child.pid) {
+            spawn('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true });
+          } else {
+            child.kill('SIGTERM');
+          }
+        }
+      } catch {
+        // ignore
+      }
+      resolve(val);
+    };
+    const timer = setTimeout(() => finish(null), 20000);
+    try {
+      child = spawn(cli.command, ['-p', '--output-format', 'stream-json', '--verbose'], {
+        cwd: workDir,
+        stdio: ['pipe', 'pipe', 'ignore'],
+        windowsHide: true,
+        shell: cli.useShell,
+        env: { ...process.env },
+      });
+    } catch {
+      finish(null);
+      return;
+    }
+    child.on('error', () => finish(null));
+    child.on('exit', () => finish(null));
+    child.stdout.on('data', (d) => {
+      buf += d.toString('utf8');
+      let idx;
+      while ((idx = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, idx).trim();
+        buf = buf.slice(idx + 1);
+        if (!line) continue;
+        try {
+          const obj = JSON.parse(line);
+          if (obj.type === 'system' && obj.subtype === 'init') {
+            recordClaudeInit(obj, cwd);
+            finish(claudeReportedCache.get(key) || lastReportedClaude);
+            return;
+          }
+        } catch {
+          // ignore non-JSON lines
+        }
+      }
+    });
+    try {
+      child.stdin.on('error', () => {});
+      child.stdin.end('/context', 'utf8');
+    } catch {
+      // ignore
+    }
+  }).finally(() => claudeProbeInflight.delete(key));
+
+  claudeProbeInflight.set(key, p);
+  return p;
 }
 
 const workspaceIndexCache = new Map(); // cwd -> { ts, items, truncated }
@@ -695,6 +866,7 @@ function handleStreamLine(run, line) {
   // 1. System events
   if (obj.type === 'system') {
     if (obj.subtype === 'init') {
+      recordClaudeInit(obj, run.cwd || obj.cwd);
       run.liveStatus = '会话已初始化，等待模型响应...';
       pushEvent(run, {
         kind: 'system',
@@ -1534,6 +1706,7 @@ const TOOLS = [
       type: 'object',
       properties: {
         cwd: { type: 'string' },
+        refresh: { type: 'boolean' },
       },
     },
     _meta: APP_ONLY_META,
@@ -1837,7 +2010,10 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
   }
 
   if (name === 'app_list_skills') {
-    const skills = discoverSkills(args.cwd || currentConfig.defaultCwd);
+    const skillsCwd = args.cwd || currentConfig.defaultCwd;
+    // Wait for Claude's own command list (cached unless refresh requested); never fail on probe errors.
+    await probeClaudeCommands(skillsCwd, Boolean(args.refresh)).catch(() => null);
+    const skills = discoverSkills(skillsCwd);
     return {
       content: [{ type: 'text', text: 'ok' }],
       structuredContent: { skills },

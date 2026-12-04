@@ -1212,7 +1212,7 @@ function renderSlashList() {
 
 async function refreshSkills(showNotice = false) {
   try {
-    const res = await callServer('app_list_skills', { cwd: state.config.defaultCwd });
+    const res = await callServer('app_list_skills', { cwd: state.config.defaultCwd, refresh: showNotice });
     if (Array.isArray(res?.skills)) {
       state.skills = res.skills;
       if (state.openPopover === 'slash') renderSlashList();

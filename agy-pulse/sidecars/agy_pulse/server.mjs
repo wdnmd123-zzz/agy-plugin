@@ -27,10 +27,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   secondsThreshold: 120,
   maxNudges: 1,
   nudgeText: DEFAULT_NUDGE_TEXT,
-  theme: 'auto',
 });
 
-const VALID_THEMES = new Set(['auto', 'dark', 'light']);
 const TAIL_READ_BYTES = 262_144;
 const CONV_ID_RE = /^[0-9a-zA-Z_-]{8,128}$/;
 const SETTINGS_FILE = join(homedir(), '.gemini', 'config', 'agy-pulse', 'settings.json');
@@ -63,7 +61,6 @@ export function normalizeSettings(raw = {}) {
     secondsThreshold: clampInt(src.secondsThreshold, DEFAULT_SETTINGS.secondsThreshold, 10, 1800),
     maxNudges: clampInt(src.maxNudges, DEFAULT_SETTINGS.maxNudges, 1, 10),
     nudgeText,
-    theme: VALID_THEMES.has(src.theme) ? src.theme : DEFAULT_SETTINGS.theme,
   };
 }
 

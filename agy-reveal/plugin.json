@@ -1,0 +1,9 @@
+{
+  "name": "agy-reveal",
+  "displayName": "agy-reveal",
+  "description": "在右侧边栏实时列出当前对话中 AGY 提到的本机文件，支持右键在资源管理器中定位并选中、默认程序打开、复制路径与剪贴板一键定位。",
+  "version": "1.0.0",
+  "logo": "assets/logo.svg",
+  "homepage": "https://github.com/wdnmd123-zzz/agy-plugin",
+  "repository": "https://github.com/wdnmd123-zzz/agy-plugin.git"
+}

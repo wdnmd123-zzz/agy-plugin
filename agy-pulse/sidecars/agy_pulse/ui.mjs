@@ -24,57 +24,33 @@ export function createPanelHtml() {
     --font: var(--font-family, "Google Sans", system-ui, -apple-system, "Segoe UI", "Microsoft YaHei UI", sans-serif);
     --mono: var(--editor-font-family, ui-monospace, SFMono-Regular, Consolas, monospace);
   }
-  @media (prefers-color-scheme: dark) {
-    :root:not([data-theme-mode="light"]) {
-      --bg: var(--background, #141518);
-      --card-bg: var(--card, #1d1f24);
-      --fg: var(--foreground, #e8eaed);
-      --fg-muted: var(--muted-foreground, #9aa0a6);
-      --border-col: var(--border, rgba(255, 255, 255, 0.1));
-      --accent: var(--primary, #4da3ff);
-      --accent-fg: var(--primary-foreground, #0b1220);
-      --ok: #3fb950;
-      --warn: #e3b341;
-      --surface: color-mix(in srgb, var(--fg) 7%, transparent);
-      --surface-hover: color-mix(in srgb, var(--fg) 12%, transparent);
-    }
+  :root[data-theme="light"] {
+    color-scheme: light;
+    --bg: var(--background, #f6f7f9);
+    --card-bg: var(--card, #ffffff);
+    --fg: var(--foreground, #1a1d21);
+    --fg-muted: var(--muted-foreground, #616a73);
+    --border-col: var(--border, rgba(0, 0, 0, 0.09));
+    --accent: var(--primary, #007acc);
+    --accent-fg: var(--primary-foreground, #ffffff);
+    --ok: #2ea043;
+    --warn: #d29922;
+    --surface: color-mix(in srgb, var(--fg) 5%, transparent);
+    --surface-hover: color-mix(in srgb, var(--fg) 9%, transparent);
   }
   :root[data-theme="dark"] {
     color-scheme: dark;
+    --bg: var(--background, #141518);
+    --card-bg: var(--card, #1d1f24);
+    --fg: var(--foreground, #e8eaed);
+    --fg-muted: var(--muted-foreground, #9aa0a6);
+    --border-col: var(--border, rgba(255, 255, 255, 0.1));
+    --accent: var(--primary, #4da3ff);
+    --accent-fg: var(--primary-foreground, #0b1220);
     --ok: #3fb950;
     --warn: #e3b341;
     --surface: color-mix(in srgb, var(--fg) 7%, transparent);
     --surface-hover: color-mix(in srgb, var(--fg) 12%, transparent);
-  }
-  :root[data-theme-mode="dark"] {
-    color-scheme: dark;
-    --bg: #141518;
-    --card-bg: #1d1f24;
-    --fg: #e8eaed;
-    --fg-muted: #9aa0a6;
-    --border-col: rgba(255, 255, 255, 0.1);
-    --accent: #4da3ff;
-    --accent-fg: #0b1220;
-    --ok: #3fb950;
-    --warn: #e3b341;
-    --surface: rgba(255, 255, 255, 0.06);
-    --surface-hover: rgba(255, 255, 255, 0.11);
-    --off: rgba(255, 255, 255, 0.34);
-  }
-  :root[data-theme-mode="light"] {
-    color-scheme: light;
-    --bg: #f6f7f9;
-    --card-bg: #ffffff;
-    --fg: #1a1d21;
-    --fg-muted: #616a73;
-    --border-col: rgba(0, 0, 0, 0.09);
-    --accent: #007acc;
-    --accent-fg: #ffffff;
-    --ok: #2ea043;
-    --warn: #d29922;
-    --surface: rgba(0, 0, 0, 0.045);
-    --surface-hover: rgba(0, 0, 0, 0.085);
-    --off: rgba(0, 0, 0, 0.3);
   }
   * { box-sizing: border-box; }
   html, body {
@@ -121,30 +97,6 @@ export function createPanelHtml() {
     margin: 0;
     letter-spacing: -0.01em;
     white-space: nowrap;
-  }
-  .theme-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    height: 24px;
-    padding: 0 8px;
-    border-radius: 999px;
-    border: 1px solid var(--border-col);
-    background: var(--surface);
-    color: var(--fg-muted);
-    font: inherit;
-    font-size: 11px;
-    cursor: pointer;
-    transition: background 0.14s, color 0.14s, border-color 0.14s;
-  }
-  .theme-btn:hover {
-    background: var(--surface-hover);
-    color: var(--fg);
-  }
-  .theme-btn svg {
-    width: 12px;
-    height: 12px;
-    flex: none;
   }
   .pill {
     display: inline-flex;
@@ -487,10 +439,6 @@ export function createPanelHtml() {
       <span id="save-toast" class="toast">已保存</span>
     </div>
     <div class="header-right">
-      <button id="btn-theme" type="button" class="theme-btn" title="切换主题（自动 / 深色 / 浅色）">
-        <span id="theme-icon"></span>
-        <span id="theme-label">自动</span>
-      </button>
       <span id="status-pill" class="pill"><span class="dot"></span><span id="status-text">已关闭</span></span>
     </div>
   </div>
@@ -633,66 +581,42 @@ export function createPanelHtml() {
     relaxed: { turnThreshold: 8, secondsThreshold: 120, maxNudges: 1 },
     minimal: { turnThreshold: 12, secondsThreshold: 180, maxNudges: 1 },
   };
-  const THEME_ORDER = ['auto', 'dark', 'light'];
-  const THEME_META = {
-    auto: {
-      label: '自动',
-      icon: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="5.5"/><path d="M8 2.5A5.5 5.5 0 0 1 8 13.5Z" fill="currentColor" stroke="none"/></svg>',
-    },
-    dark: {
-      label: '深色',
-      icon: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M13 9.7A5.5 5.5 0 0 1 6.3 3a5.5 5.5 0 1 0 6.7 6.7Z"/></svg>',
-    },
-    light: {
-      label: '浅色',
-      icon: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="8" cy="8" r="3"/><path d="M8 1.8v1.6M8 12.6v1.6M1.8 8h1.6M12.6 8h1.6M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M12.4 3.6l-1.1 1.1M4.7 11.3l-1.1 1.1"/></svg>',
-    },
-  };
-
   const $ = (id) => document.getElementById(id);
   const state = {
     settings: null,
-    theme: localStorage.getItem('agy-pulse-theme') || 'auto',
     textDirty: false,
     saving: false,
   };
   let toastTimer = null;
 
   function detectHostDark() {
-    const hostBg = getComputedStyle(document.documentElement).getPropertyValue('--background').trim();
+    const rootStyle = getComputedStyle(document.documentElement);
+    const hostBg =
+      rootStyle.getPropertyValue('--background').trim() ||
+      rootStyle.getPropertyValue('--color-background-primary').trim();
     if (hostBg) {
       const probe = document.createElement('span');
-      probe.style.cssText = 'position:absolute;visibility:hidden;color:var(--background)';
+      probe.style.cssText = 'position:absolute;visibility:hidden;color:' + hostBg;
       document.documentElement.appendChild(probe);
       const c = getComputedStyle(probe).color;
       probe.remove();
       const nums = (c.match(/[\\d.]+/g) || []).map(Number);
-      if (nums.length >= 3) {
+      if (c.startsWith('oklch(') || c.startsWith('oklab(')) {
+        if (nums.length >= 1) return nums[0] < 0.55;
+      } else if (nums.length >= 3) {
         const scale = c.startsWith('color(') ? 1 : 255;
         const [r, g, b] = nums.slice(0, 3).map((v) => v / scale);
-        const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-        return lum < 0.45;
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b < 0.45;
       }
     }
-    return window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+    return Boolean(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
   }
 
-  function applyTheme(mode) {
-    const valid = THEME_ORDER.includes(mode) ? mode : 'auto';
-    state.theme = valid;
-    try { localStorage.setItem('agy-pulse-theme', valid); } catch {}
-
-    if (valid === 'auto') {
-      document.documentElement.removeAttribute('data-theme-mode');
-      document.documentElement.setAttribute('data-theme', detectHostDark() ? 'dark' : 'light');
-    } else {
-      document.documentElement.setAttribute('data-theme-mode', valid);
-      document.documentElement.setAttribute('data-theme', valid);
+  function syncHostTheme() {
+    const next = detectHostDark() ? 'dark' : 'light';
+    if (document.documentElement.getAttribute('data-theme') !== next) {
+      document.documentElement.setAttribute('data-theme', next);
     }
-
-    const meta = THEME_META[valid];
-    $('theme-icon').innerHTML = meta.icon;
-    $('theme-label').textContent = meta.label;
   }
 
   function showToast(msg = '已保存') {
@@ -743,7 +667,6 @@ export function createPanelHtml() {
 
   function renderSettings(s) {
     state.settings = s;
-    applyTheme(s.theme || 'auto');
 
     $('toggle-enabled').checked = !!s.enabled;
     $('toggle-rule').checked = !!s.firstTurnRule;
@@ -829,13 +752,6 @@ export function createPanelHtml() {
     }
   }
 
-  $('btn-theme').addEventListener('click', () => {
-    const idx = THEME_ORDER.indexOf(state.theme);
-    const next = THEME_ORDER[(idx + 1) % THEME_ORDER.length];
-    applyTheme(next);
-    savePatch({ theme: next }, '已切换为' + THEME_META[next].label);
-  });
-
   $('toggle-enabled').addEventListener('change', (e) => {
     savePatch({ enabled: e.target.checked }, e.target.checked ? '已开启' : '已关闭');
   });
@@ -892,22 +808,31 @@ export function createPanelHtml() {
 
   $('btn-refresh').addEventListener('click', () => refresh(true));
 
-  applyTheme(state.theme);
-  new MutationObserver(() => {
-    if (state.theme === 'auto') applyTheme('auto');
-  }).observe(document.documentElement, {
+  syncHostTheme();
+  new MutationObserver(() => syncHostTheme()).observe(document.documentElement, {
     attributes: true,
     attributeFilter: ['style', 'class'],
   });
-  window.matchMedia?.('(prefers-color-scheme: dark)')?.addEventListener?.('change', () => {
-    if (state.theme === 'auto') applyTheme('auto');
-  });
+  if (document.head) {
+    new MutationObserver(() => syncHostTheme()).observe(document.head, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+    });
+  }
+  window.matchMedia?.('(prefers-color-scheme: dark)')?.addEventListener?.('change', syncHostTheme);
+  if (typeof window.sidecar?.onThemeChange === 'function') {
+    window.sidecar.onThemeChange(syncHostTheme);
+  }
 
   if (typeof window.sidecar?.onConversationChange === 'function') {
     window.sidecar.onConversationChange(() => refresh(false));
   }
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) refresh(false);
+    if (!document.hidden) {
+      syncHostTheme();
+      refresh(false);
+    }
   });
 
   refresh(true);

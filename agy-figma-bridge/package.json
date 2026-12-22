@@ -1,0 +1,16 @@
+{
+  "name": "agy-figma-bridge",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "node scripts/smoke-test.mjs"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/ext-apps": "^2.2.0",
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "esbuild": "^0.28.2",
+    "zod": "^3.24.0"
+  }
+}

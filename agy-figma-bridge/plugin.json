@@ -1,0 +1,12 @@
+{
+  "name": "agy-figma-bridge",
+  "displayName": "Figma 桥接面板",
+  "version": "1.0.0",
+  "description": "专为 Figma 本地 MCP 桥接打造的右侧可视化面板：查看连接与 Token 状态、浏览设计稿页面与画板树、预览画板缩略图、一键发送画板给 AI 还原代码，以及安全配置 figma-developer-mcp 参数。",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "打开 Figma 桥接面板查看设计稿页面和画板",
+    "检测当前 Figma MCP 桥接与 Token 连通状态",
+    "在右侧面板配置 Figma Token 和图片下载目录"
+  ]
+}

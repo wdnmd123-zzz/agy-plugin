@@ -1,90 +1,179 @@
 # agy-plugin
 
-**Antigravity (AGY)** 插件合集，按独立子目录组织，可按需单独安装或整库克隆。
+**Antigravity (AGY)** 插件合集，按独立子目录组织。克隆一次即可在任意新电脑上**按需单个安装**或**一键全部安装**。
 
 ## 插件列表
 
-| 插件目录 | 名称 | 说明 | 依赖 |
+| 插件目录 | 名称 | 说明 | 运行依赖 |
 | :--- | :--- | :--- | :--- |
-| [`agy-account-hub/`](./agy-account-hub) | **账号用量与切换** | 合规的 Antigravity 双账号用量看板与官方 OAuth 切换助手：调用官方 `agy` CLI 查看实时配额、保存另一账号纯元数据快照与重置倒计时，并一键引导官方登出与重新登录（附 `account-hub` Skill）。 | Node.js 20+、官方 `agy` CLI（`v1.5.22+`）、`npm install --omit=dev` |
-| [`agy-claude-codex/`](./agy-claude-codex) | **agy-Claude/Codex** | Antigravity 规划验收 + 本机 Claude Code / OpenAI Codex **双引擎**执行协作插件：同一侧边栏面板内一键切换引擎，两套模型、思考/推理强度与权限模式独立保存互不覆盖；内置类 VS Code 实时思考与工具调用流、停止与续聊，并附 `useClaude` / `useCodex` 两个编排 Skill。 | Node.js 20+、`claude` 和/或 `codex` CLI（零第三方运行时依赖，复制即用） |
-| [`agy-pulse/`](./agy-pulse) | **agy-pulse** | 防静默进度提醒插件：带右侧边栏控制面板（Sidecar UI），一键开关、阈值调节与静默状态监测，防止深思考模型在长工具链中长时间静默。 | 零外部依赖（Node.js 标准库） |
-| [`quota-auto-resume/`](./quota-auto-resume) | **额度自动续聊** | 监听因模型额度耗尽或限流暂停的主对话，后台监测配额池恢复后自动通过官方 `agentapi` 发送续聊指令并继续工作（带 Sidecar 控制面板与队列管理）。 | 零外部依赖（Node.js 标准库；推荐 Node.js `22.5+` 以启用本地数据库兜底扫描） |
-| [`taskbar-flash/`](./taskbar-flash) | **Taskbar Flash** | Windows 专用：Antigravity 窗口在后台/最小化时，Agent 任务完成（`Stop` Hook）后让任务栏图标橙色闪烁，直到切回窗口；自动跳过用户取消、仍有后台任务等情况。 | 仅 Windows（自带编译好的 `flash-taskbar.exe`，可用 `csc.exe` 重新编译） |
+| [`agy-account-hub/`](./agy-account-hub) | **账号用量与切换** | 合规的 Antigravity 双账号用量看板与官方 OAuth 切换助手：调用官方 `agy` CLI 查看实时配额、保存另一账号纯元数据快照与重置倒计时，并一键引导官方登出与重新登录（附 `account-hub` Skill）。 | Node.js `20+`、官方 `agy` CLI（`v1.5.22+`）、需 `npm install --omit=dev` |
+| [`agy-claude-codex/`](./agy-claude-codex) | **agy-Claude/Codex** | Antigravity 规划验收 + 本机 Claude Code / OpenAI Codex **双引擎**执行协作插件：同一侧边栏面板一键切换引擎，两套模型、思考/推理强度与权限模式独立保存；内置实时思考与工具调用流、停止与续聊（附 `useClaude` / `useCodex` Skill）。 | Node.js `20+`、`claude` 和/或 `codex` CLI（**零运行时依赖，复制即用**） |
+| [`agy-figma-bridge/`](./agy-figma-bridge) | **Figma 桥接面板** | 专为 Figma 本地 MCP 桥接（`figma-developer-mcp`）打造的右侧可视化面板：实时检测 API 与 stdio 握手、浏览设计稿页面与画板树、预览缩略图、一键发送画板给 AI 还原代码，以及安全配置 Token / 格式 / 图片目录（附 `figma-bridge` Skill）。 | Node.js `20+`、Figma 只读 Token + 本地 `figma-developer-mcp`（**零运行时依赖，复制即用**） |
+| [`agy-pulse/`](./agy-pulse) | **agy-pulse** | 防静默进度提醒插件：带右侧边栏控制面板（Sidecar UI），一键开关、阈值调节与静默状态监测，防止深思考模型在长工具链中长时间静默。 | Node.js 标准库（**零依赖，复制即用**） |
+| [`quota-auto-resume/`](./quota-auto-resume) | **额度自动续聊** | 监听因模型额度耗尽或限流暂停的主对话，后台监测配额池恢复后自动通过官方 `agentapi` 发送续聊指令并继续工作（带 Sidecar 控制面板与队列管理）。 | Node.js 标准库，推荐 `22.5+`（**零依赖，复制即用**） |
+| [`taskbar-flash/`](./taskbar-flash) | **Taskbar Flash** | Windows 专用：Antigravity 窗口在后台/最小化时，Agent 任务完成（`Stop` Hook）后让任务栏图标橙色闪烁，直到切回窗口；自动跳过用户取消、仍有后台任务等情况。 | 仅 Windows（自带 `flash-taskbar.exe`，复制即用） |
+
+---
+
+## 环境准备（新电脑必看）
+
+1. 已安装 **Antigravity**（任意新电脑首次使用默认插件目录为 `~/.gemini/config/plugins/`）。
+2. 已安装 **Git** 与 **Node.js `>= 20`**（`quota-auto-resume` 推荐 `22.5+` 以启用本地数据库兜底扫描）。
+3. 克隆仓库到任意目录：
+   ```bash
+   git clone https://github.com/wdnmd123-zzz/agy-plugin.git
+   cd agy-plugin
+   ```
+
+> 以下所有命令默认在 `agy-plugin` 仓库根目录执行。
 
 ---
 
 ## 快速安装
 
-先将本仓库克隆到本地任意目录，再将需要的插件子目录复制到 Antigravity 全局插件目录 `~/.gemini/config/plugins/`：
+### 方式一：一键安装全部插件
 
-### Windows (PowerShell)
+#### Windows (PowerShell)
 
 ```powershell
-# 1. 克隆仓库
-git clone https://github.com/wdnmd123-zzz/agy-plugin.git
+$pluginsRoot = "$env:USERPROFILE\.gemini\config\plugins"
+New-Item -ItemType Directory -Force -Path $pluginsRoot | Out-Null
 
-# 2. 按需安装 agy-account-hub（账号用量与切换，需 npm install --omit=dev 与官方 agy CLI）
-$dst = "$env:USERPROFILE\.gemini\config\plugins\agy-account-hub"
-New-Item -ItemType Directory -Force -Path $dst | Out-Null
-Copy-Item -Recurse -Force ".\agy-plugin\agy-account-hub\*" $dst
-Push-Location $dst
+$names = @(
+  "agy-account-hub",
+  "agy-claude-codex",
+  "agy-figma-bridge",
+  "agy-pulse",
+  "quota-auto-resume",
+  "taskbar-flash"
+)
+
+foreach ($name in $names) {
+  $dst = Join-Path $pluginsRoot $name
+  New-Item -ItemType Directory -Force -Path $dst | Out-Null
+  Get-ChildItem -Path $dst -Force -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force
+  Copy-Item -Recurse -Force ".\$name\*" $dst
+}
+
+# 仅 agy-account-hub 需要安装运行时依赖
+Push-Location (Join-Path $pluginsRoot "agy-account-hub")
 npm install --omit=dev
 Pop-Location
-
-# 3. 按需安装 agy-Claude/Codex（双引擎，零第三方运行时依赖，复制即用）
-$dst = "$env:USERPROFILE\.gemini\config\plugins\agy-claude-codex"
-New-Item -ItemType Directory -Force -Path $dst | Out-Null
-Get-ChildItem -Path $dst -Force | Remove-Item -Recurse -Force
-Copy-Item -Recurse -Force ".\agy-plugin\agy-claude-codex\*" $dst
-
-# 4. 按需安装 agy-pulse（零依赖，复制即生效）
-Copy-Item -Recurse -Force ".\agy-plugin\agy-pulse" "$env:USERPROFILE\.gemini\config\plugins\agy-pulse"
-
-# 5. 按需安装 quota-auto-resume（零依赖，复制即生效）
-$dst = "$env:USERPROFILE\.gemini\config\plugins\quota-auto-resume"
-New-Item -ItemType Directory -Force -Path $dst | Out-Null
-Copy-Item -Recurse -Force ".\agy-plugin\quota-auto-resume\*" $dst
-
-# 6. 按需安装 taskbar-flash（仅 Windows，复制即生效）
-Copy-Item -Recurse -Force ".\agy-plugin\taskbar-flash" "$env:USERPROFILE\.gemini\config\plugins\taskbar-flash"
 ```
 
-### macOS / Linux
+#### macOS / Linux
 
 ```bash
-# 1. 克隆仓库
-git clone https://github.com/wdnmd123-zzz/agy-plugin.git
+plugins_root="$HOME/.gemini/config/plugins"
+mkdir -p "$plugins_root"
 
-# 2. 按需安装 agy-account-hub（账号用量与切换，需 npm install --omit=dev 与官方 agy CLI）
-mkdir -p ~/.gemini/config/plugins/agy-account-hub
-cp -R ./agy-plugin/agy-account-hub/. ~/.gemini/config/plugins/agy-account-hub/
-(cd ~/.gemini/config/plugins/agy-account-hub && npm install --omit=dev)
+# taskbar-flash 仅支持 Windows，这里自动跳过
+for name in agy-account-hub agy-claude-codex agy-figma-bridge agy-pulse quota-auto-resume; do
+  dst="$plugins_root/$name"
+  mkdir -p "$dst"
+  rm -rf "$dst"/*
+  cp -R "./$name/." "$dst/"
+done
 
-# 3. 按需安装 agy-Claude/Codex（双引擎，零第三方运行时依赖，复制即用）
-mkdir -p ~/.gemini/config/plugins/agy-claude-codex
-rm -rf ~/.gemini/config/plugins/agy-claude-codex/*
-cp -R ./agy-plugin/agy-claude-codex/. ~/.gemini/config/plugins/agy-claude-codex/
-
-# 4. 按需安装 agy-pulse
-cp -R ./agy-plugin/agy-pulse ~/.gemini/config/plugins/agy-pulse
-
-# 5. 按需安装 quota-auto-resume
-mkdir -p ~/.gemini/config/plugins/quota-auto-resume
-cp -R ./agy-plugin/quota-auto-resume/. ~/.gemini/config/plugins/quota-auto-resume/
+# 仅 agy-account-hub 需要安装运行时依赖
+(cd "$plugins_root/agy-account-hub" && npm install --omit=dev)
 ```
 
-> [!WARNING]
-> **关于 MCP 插件（`agy-account-hub`、`agy-claude-codex`）的生效方式（重要）**
-> - **非 Antigravity (AGY) 环境安装（外部终端、Claude Code、Codex、Cursor 等）**：文件复制完成后**必须完全退出并重启 Antigravity**。切勿仅按 `Ctrl + R` / `Cmd + R` 重载窗口，否则「已安装」里可见但 MCP 标签页会一直 `Starting...` 转圈、右侧插件栏不会出现。
-> - **在 Antigravity 自身对话内安装 `agy-claude-codex`**：请按 [agy-Claude/Codex 安装指引](./agy-claude-codex/README.md#安装) 执行，仅当步骤 5 自动调用 `RefreshMcpServers` 并输出 `HOT_RELOAD_OK` 时，才可免重启（按 `Ctrl + R` / `Cmd + R` 重载窗口即可）。
+---
 
-详情见各子目录 README：
+### 方式二：按需安装单个插件
+
+#### Windows (PowerShell)
+
+```powershell
+$pluginsRoot = "$env:USERPROFILE\.gemini\config\plugins"
+
+# 1. agy-account-hub（需 npm install --omit=dev 与官方 agy CLI）
+$dst = "$pluginsRoot\agy-account-hub"
+New-Item -ItemType Directory -Force -Path $dst | Out-Null
+Copy-Item -Recurse -Force ".\agy-account-hub\*" $dst
+Push-Location $dst; npm install --omit=dev; Pop-Location
+
+# 2. agy-claude-codex（零依赖，复制即用；需本机 claude 和/或 codex CLI）
+$dst = "$pluginsRoot\agy-claude-codex"
+New-Item -ItemType Directory -Force -Path $dst | Out-Null
+Get-ChildItem -Path $dst -Force -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force
+Copy-Item -Recurse -Force ".\agy-claude-codex\*" $dst
+
+# 3. agy-figma-bridge（零依赖，复制即用；需另装 figma-developer-mcp 并填 Token）
+$dst = "$pluginsRoot\agy-figma-bridge"
+New-Item -ItemType Directory -Force -Path $dst | Out-Null
+Get-ChildItem -Path $dst -Force -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force
+Copy-Item -Recurse -Force ".\agy-figma-bridge\*" $dst
+
+# 4. agy-pulse（零依赖，复制即用）
+$dst = "$pluginsRoot\agy-pulse"
+New-Item -ItemType Directory -Force -Path $dst | Out-Null
+Copy-Item -Recurse -Force ".\agy-pulse\*" $dst
+
+# 5. quota-auto-resume（零依赖，复制即用）
+$dst = "$pluginsRoot\quota-auto-resume"
+New-Item -ItemType Directory -Force -Path $dst | Out-Null
+Copy-Item -Recurse -Force ".\quota-auto-resume\*" $dst
+
+# 6. taskbar-flash（仅 Windows，复制即用）
+$dst = "$pluginsRoot\taskbar-flash"
+New-Item -ItemType Directory -Force -Path $dst | Out-Null
+Copy-Item -Recurse -Force ".\taskbar-flash\*" $dst
+```
+
+#### macOS / Linux
+
+```bash
+plugins_root="$HOME/.gemini/config/plugins"
+
+# 1. agy-account-hub（需 npm install --omit=dev 与官方 agy CLI）
+mkdir -p "$plugins_root/agy-account-hub"
+cp -R ./agy-account-hub/. "$plugins_root/agy-account-hub/"
+(cd "$plugins_root/agy-account-hub" && npm install --omit=dev)
+
+# 2. agy-claude-codex（零依赖，复制即用；需本机 claude 和/或 codex CLI）
+mkdir -p "$plugins_root/agy-claude-codex"
+rm -rf "$plugins_root/agy-claude-codex"/*
+cp -R ./agy-claude-codex/. "$plugins_root/agy-claude-codex/"
+
+# 3. agy-figma-bridge（零依赖，复制即用；需另装 figma-developer-mcp 并填 Token）
+mkdir -p "$plugins_root/agy-figma-bridge"
+rm -rf "$plugins_root/agy-figma-bridge"/*
+cp -R ./agy-figma-bridge/. "$plugins_root/agy-figma-bridge/"
+
+# 4. agy-pulse（零依赖，复制即用）
+mkdir -p "$plugins_root/agy-pulse"
+cp -R ./agy-pulse/. "$plugins_root/agy-pulse/"
+
+# 5. quota-auto-resume（零依赖，复制即用）
+mkdir -p "$plugins_root/quota-auto-resume"
+cp -R ./quota-auto-resume/. "$plugins_root/quota-auto-resume/"
+```
+
+---
+
+## 生效、更新与卸载
+
+> [!WARNING]
+> **关于 MCP 插件（`agy-account-hub`、`agy-claude-codex`、`agy-figma-bridge`）的生效方式**
+> - **外部终端 / 其他工具安装**：文件复制完成后**必须完全退出并重启 Antigravity**。切勿仅按 `Ctrl + R` / `Cmd + R` 重载窗口，否则插件虽在「已安装」可见，但 MCP 标签页会一直 `Starting...` 转圈、右侧面板不会出现。
+> - **在 Antigravity 自身对话内安装 `agy-claude-codex`**：请按 [agy-Claude/Codex 安装指引](./agy-claude-codex/README.md#安装) 执行，仅当自动调用 `RefreshMcpServers` 并输出 `HOT_RELOAD_OK` 时，才可免重启。
+
+- **更新插件**：在仓库目录执行 `git pull`，重新覆盖复制对应插件目录（`agy-account-hub` 需再执行一次 `npm install --omit=dev`），然后完全重启 Antigravity。
+- **卸载插件**：在 Antigravity 的 Customizations 页面卸载，或直接删除 `~/.gemini/config/plugins/<插件目录>`。
+- **跨机注意事项**：所有插件均不内置个人 Token、账号凭据或私人设计稿链接；安装到新电脑后，按各插件说明完成首次配置即可（如 `agy-figma-bridge` 填入自己的 Figma Token 与 `figma-developer-mcp` 入口路径，`agy-account-hub` 安装官方 `agy` CLI）。
+
+---
+
+## 各插件详细文档
+
 - [账号用量与切换（agy-account-hub）使用说明](./agy-account-hub/README.md)
 - [agy-Claude/Codex 使用说明](./agy-claude-codex/README.md)
+- [Figma 桥接面板（agy-figma-bridge）使用说明](./agy-figma-bridge/README.md) — 含本地 `figma-developer-mcp` 安装与首次配置步骤
 - [agy-pulse 使用说明](./agy-pulse/README.md)
 - [额度自动续聊（quota-auto-resume）使用说明](./quota-auto-resume/README.md)
-- [taskbar-flash 使用说明](./taskbar-flash/README.md)
+- [Taskbar Flash（taskbar-flash）使用说明](./taskbar-flash/README.md)
 
 ## License
 

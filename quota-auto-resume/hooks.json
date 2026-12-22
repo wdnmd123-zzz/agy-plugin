@@ -1,0 +1,19 @@
+{
+  "quota-auto-resume": {
+    "enabled": true,
+    "Stop": [
+      {
+        "type": "command",
+        "command": "node hooks/lifecycle.mjs",
+        "timeout": 5
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "node hooks/lifecycle.mjs",
+        "timeout": 5
+      }
+    ]
+  }
+}

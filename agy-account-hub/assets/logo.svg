@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <!-- Safe ~10% margin baked in (content fits inside 14..114) -->
+  <!-- Outer dual-arc quota gauge -->
+  <path d="M 64 16 A 48 48 0 0 1 108 48" stroke="#2563EB" stroke-width="8" stroke-linecap="round"/>
+  <path d="M 108 80 A 48 48 0 0 1 64 112" stroke="#0D9488" stroke-width="8" stroke-linecap="round"/>
+  <path d="M 64 112 A 48 48 0 0 1 20 80" stroke="#64748B" stroke-width="8" stroke-linecap="round" stroke-opacity="0.45"/>
+  <path d="M 20 48 A 48 48 0 0 1 64 16" stroke="#64748B" stroke-width="8" stroke-linecap="round" stroke-opacity="0.45"/>
+
+  <!-- Left account badge (Primary / Account A) -->
+  <circle cx="48" cy="54" r="10" fill="#2563EB"/>
+  <path d="M 32 82 C 32 71.5 39.2 66 48 66 C 56.8 66 64 71.5 64 82" fill="#2563EB"/>
+
+  <!-- Right account badge (Secondary / Account B) -->
+  <circle cx="80" cy="54" r="10" fill="#0D9488"/>
+  <path d="M 64 82 C 64 71.5 71.2 66 80 66 C 88.8 66 96 71.5 96 82" fill="#0D9488"/>
+
+  <!-- Subtle white separator around front silhouettes for dark/light contrast -->
+  <circle cx="48" cy="54" r="10" stroke="#FFFFFF" stroke-width="2" stroke-opacity="0.85"/>
+  <circle cx="80" cy="54" r="10" stroke="#FFFFFF" stroke-width="2" stroke-opacity="0.85"/>
+
+  <!-- Compliant swap arrows indicator -->
+  <path d="M 52 93 L 76 93 M 71 88 L 76 93 L 71 98" stroke="#2563EB" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 76 35 L 52 35 M 57 30 L 52 35 L 57 40" stroke="#0D9488" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

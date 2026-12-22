@@ -1,0 +1,12 @@
+{
+  "name": "agy-account-hub",
+  "displayName": "账号用量与切换",
+  "version": "1.0.0",
+  "description": "合规的 Antigravity 双账号用量看板与官方 OAuth 切换助手：调用官方 agy CLI 查看当前实时配额、缓存另一账号纯元数据快照与重置倒计时，并一键引导官方登出与重新登录。",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "打开账号用量与切换面板",
+    "查看当前 Antigravity 账号实时用量，并与另一个账号快照对比",
+    "引导我通过官方登录流程切换另一个 Antigravity 账号"
+  ]
+}

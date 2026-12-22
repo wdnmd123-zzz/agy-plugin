@@ -1,0 +1,12 @@
+{
+  "name": "quota-auto-resume",
+  "displayName": "额度自动续聊",
+  "description": "监听因模型额度耗尽或限流而暂停的对话，在额度恢复后自动发送续聊指令并继续工作。",
+  "version": "1.0.0",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "查看当前等待额度恢复的对话队列",
+    "把当前对话加入额度自动续聊队列",
+    "检查各个模型配额池的恢复倒计时"
+  ]
+}

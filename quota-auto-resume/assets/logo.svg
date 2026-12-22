@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" fill="none">
+  <defs>
+    <linearGradient id="qar-grad" x1="18" y1="18" x2="110" y2="110" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2F80ED"/>
+      <stop offset="100%" stop-color="#14B8A6"/>
+    </linearGradient>
+  </defs>
+  <circle cx="64" cy="64" r="48" fill="url(#qar-grad)" fill-opacity="0.14"/>
+  <path d="M98 48A38 38 0 0 0 36.2 38.2M30 80a38 38 0 0 0 61.8 9.8" stroke="url(#qar-grad)" stroke-width="10" stroke-linecap="round"/>
+  <path d="M99 28v21H78" stroke="#2F80ED" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M29 100V79h21" stroke="#14B8A6" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M55 47.5v33L80 64 55 47.5Z" fill="#2F80ED" stroke="#14B8A6" stroke-width="3" stroke-linejoin="round"/>
+</svg>

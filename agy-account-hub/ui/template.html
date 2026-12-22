@@ -1,0 +1,459 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>账号用量与切换</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg-primary: var(--color-background-primary, #f7f8fa);
+      --bg-secondary: var(--color-background-secondary, #ffffff);
+      --bg-tertiary: var(--color-background-tertiary, #eef1f5);
+      --bg-info: var(--color-background-info, #e8f1ff);
+      --bg-success: var(--color-background-success, #e6f6ec);
+      --bg-warning: var(--color-background-warning, #fff4df);
+      --bg-danger: var(--color-background-danger, #fdecec);
+      --text-primary: var(--color-text-primary, #171a1f);
+      --text-secondary: var(--color-text-secondary, #5a6270);
+      --text-tertiary: var(--color-text-tertiary, #828b99);
+      --text-info: var(--color-text-info, #1d5fd6);
+      --text-success: var(--color-text-success, #137a3f);
+      --text-warning: var(--color-text-warning, #a15c07);
+      --text-danger: var(--color-text-danger, #b42318);
+      --border-primary: var(--color-border-primary, rgba(23, 26, 31, 0.12));
+      --border-secondary: var(--color-border-secondary, rgba(23, 26, 31, 0.08));
+      --border-info: var(--color-border-info, #4c8bf5);
+      --font-family: var(--font-sans, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif);
+      --radius: 12px;
+      --radius-sm: 8px;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      padding: 16px;
+      background: var(--bg-primary);
+      color: var(--text-primary);
+      font-family: var(--font-family);
+      font-size: 13px;
+      line-height: 1.45;
+    }
+
+    .app-shell {
+      max-width: 980px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      background: var(--bg-secondary);
+      border: 1px solid var(--border-primary);
+      border-radius: var(--radius);
+      padding: 12px 14px;
+    }
+
+    .header-title {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .header-title h1 {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 650;
+      letter-spacing: -0.01em;
+    }
+
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      border: 1px solid transparent;
+      white-space: nowrap;
+    }
+
+    .badge-info { background: var(--bg-info); color: var(--text-info); }
+    .badge-success { background: var(--bg-success); color: var(--text-success); }
+    .badge-warning { background: var(--bg-warning); color: var(--text-warning); }
+    .badge-danger { background: var(--bg-danger); color: var(--text-danger); }
+    .badge-neutral {
+      background: var(--bg-tertiary);
+      color: var(--text-secondary);
+      border-color: var(--border-secondary);
+    }
+
+    button {
+      appearance: none;
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 550;
+      padding: 6px 11px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-primary);
+      background: var(--bg-secondary);
+      color: var(--text-primary);
+      cursor: pointer;
+      transition: background 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
+    }
+
+    button:hover:not(:disabled) {
+      background: var(--bg-tertiary);
+    }
+
+    button:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+
+    button.btn-primary {
+      background: var(--text-info);
+      color: #ffffff;
+      border-color: transparent;
+    }
+
+    button.btn-primary:hover:not(:disabled) {
+      opacity: 0.92;
+      background: var(--text-info);
+    }
+
+    button.btn-danger {
+      color: var(--text-danger);
+      border-color: rgba(180, 35, 24, 0.35);
+      background: var(--bg-danger);
+    }
+
+    button.btn-ghost {
+      border-color: transparent;
+      background: transparent;
+      color: var(--text-secondary);
+      padding: 4px 8px;
+    }
+
+    button.btn-ghost:hover:not(:disabled) {
+      background: var(--bg-tertiary);
+      color: var(--text-primary);
+    }
+
+    .banner {
+      border-radius: var(--radius);
+      border: 1px solid var(--border-primary);
+      padding: 12px 14px;
+      background: var(--bg-secondary);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .banner-warning { background: var(--bg-warning); color: var(--text-warning); border-color: rgba(161, 92, 7, 0.25); }
+    .banner-info { background: var(--bg-info); color: var(--text-info); border-color: rgba(29, 95, 214, 0.25); }
+    .banner-success { background: var(--bg-success); color: var(--text-success); border-color: rgba(19, 122, 63, 0.25); }
+    .banner-danger { background: var(--bg-danger); color: var(--text-danger); border-color: rgba(180, 35, 24, 0.25); }
+
+    .banner-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .code-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      background: var(--bg-secondary);
+      color: var(--text-primary);
+      border: 1px solid var(--border-primary);
+      border-radius: var(--radius-sm);
+      padding: 7px 10px;
+      overflow-x: auto;
+    }
+
+    .code-row code {
+      flex: 1;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      white-space: nowrap;
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+      gap: 14px;
+    }
+
+    .card {
+      background: var(--bg-secondary);
+      border: 1px solid var(--border-primary);
+      border-radius: var(--radius);
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .card.active {
+      border-color: var(--border-info);
+      box-shadow: 0 0 0 1px var(--border-info) inset;
+    }
+
+    .card-header {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .card-title-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
+    }
+
+    .card-title {
+      font-size: 14px;
+      font-weight: 650;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .card-sub {
+      font-size: 12px;
+      color: var(--text-secondary);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .edit-panel {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding: 10px;
+      border-radius: var(--radius-sm);
+      background: var(--bg-tertiary);
+      border: 1px solid var(--border-secondary);
+    }
+
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+
+    .field label {
+      font-size: 11px;
+      color: var(--text-secondary);
+      font-weight: 550;
+    }
+
+    .field input {
+      width: 100%;
+      padding: 6px 8px;
+      border-radius: 6px;
+      border: 1px solid var(--border-primary);
+      background: var(--bg-secondary);
+      color: var(--text-primary);
+      font-family: inherit;
+      font-size: 12px;
+    }
+
+    .group-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .group-box {
+      padding: 10px;
+      border-radius: var(--radius-sm);
+      background: var(--bg-tertiary);
+      border: 1px solid var(--border-secondary);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .group-name {
+      font-size: 12px;
+      font-weight: 650;
+      color: var(--text-primary);
+    }
+
+    .bucket {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .bucket-meta {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 11.5px;
+    }
+
+    .bucket-label {
+      color: var(--text-secondary);
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .bucket-val {
+      font-variant-numeric: tabular-nums;
+      font-weight: 600;
+    }
+
+    .progress {
+      width: 100%;
+      height: 7px;
+      border-radius: 999px;
+      background: var(--border-primary);
+      overflow: hidden;
+    }
+
+    .progress-fill {
+      height: 100%;
+      border-radius: 999px;
+      transition: width 0.25s ease;
+    }
+
+    .fill-high { background: #16a34a; }
+    .fill-mid { background: #d97706; }
+    .fill-low { background: #dc2626; }
+    .fill-muted { background: #64748b; }
+
+    .reset-line {
+      font-size: 11px;
+      color: var(--text-tertiary);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+
+    .empty-state {
+      padding: 18px 12px;
+      text-align: center;
+      color: var(--text-secondary);
+      background: var(--bg-tertiary);
+      border-radius: var(--radius-sm);
+      border: 1px dashed var(--border-primary);
+      font-size: 12px;
+    }
+
+    .summary-box {
+      padding: 10px;
+      border-radius: var(--radius-sm);
+      background: var(--bg-tertiary);
+      border: 1px solid var(--border-secondary);
+      white-space: pre-wrap;
+      word-break: break-word;
+      font-size: 12px;
+      color: var(--text-primary);
+    }
+
+    .card-footer {
+      margin-top: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .card-meta {
+      font-size: 11px;
+      color: var(--text-tertiary);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .card-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .confirm-box {
+      padding: 10px;
+      border-radius: var(--radius-sm);
+      background: var(--bg-warning);
+      border: 1px solid rgba(161, 92, 7, 0.25);
+      color: var(--text-warning);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      font-size: 12px;
+    }
+
+    .checkbox-row {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11.5px;
+      color: var(--text-primary);
+      cursor: pointer;
+    }
+
+    .footer {
+      font-size: 11px;
+      color: var(--text-tertiary);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      padding: 2px 4px;
+    }
+
+    .toast {
+      font-size: 11.5px;
+      color: var(--text-info);
+      font-weight: 550;
+    }
+  </style>
+</head>
+<body>
+  <div id="root" class="app-shell">
+    <div class="header">
+      <div class="header-title">
+        <h1>账号用量与切换</h1>
+        <span class="badge badge-neutral">正在连接…</span>
+      </div>
+    </div>
+  </div>
+  <!--__APP_BUNDLE__-->
+</body>
+</html>

@@ -567,7 +567,7 @@ export function createPanelHtml() {
       <summary>轻推提示文案（可自定义）</summary>
       <textarea id="in-text" maxlength="300"></textarea>
       <div class="actions">
-        <button id="btn-reset" type="button" class="ghost-btn">恢复全部默认</button>
+        <button id="btn-reset" type="button" class="ghost-btn">恢复默认参数</button>
         <button id="btn-save-text" type="button" class="primary-btn">保存文案</button>
       </div>
     </details>
@@ -586,8 +586,13 @@ export function createPanelHtml() {
     settings: null,
     textDirty: false,
     saving: false,
+    pendingPatch: null,
+    pendingToast: '已保存',
+    mutationVersion: 0,
   };
   let toastTimer = null;
+  let resetConfirmTimer = null;
+  let resetArmed = false;
 
   function detectHostDark() {
     const rootStyle = getComputedStyle(document.documentElement);
@@ -721,6 +726,7 @@ export function createPanelHtml() {
   }
 
   async function refresh(force = false) {
+    const ver = state.mutationVersion;
     try {
       const conv = currentConvId();
       const qs = new URLSearchParams();
@@ -729,7 +735,9 @@ export function createPanelHtml() {
       const url = '/api/state' + (qs.toString() ? '?' + qs.toString() : '');
       const data = await apiGet(url);
       showError('');
-      renderSettings(data.settings);
+      if (ver === state.mutationVersion && !state.saving && !state.pendingPatch) {
+        renderSettings(data.settings);
+      }
       renderTelemetry(data);
     } catch (e) {
       showError('读取状态失败：' + e.message);
@@ -737,18 +745,38 @@ export function createPanelHtml() {
   }
 
   async function savePatch(patch, toastText = '已保存') {
-    if (state.saving) return;
+    state.mutationVersion += 1;
+    if (state.settings) {
+      renderSettings({ ...state.settings, ...patch });
+    }
+    if (state.saving) {
+      state.pendingPatch = { ...(state.pendingPatch || {}), ...patch };
+      state.pendingToast = toastText;
+      return;
+    }
     state.saving = true;
+    let nextPatch = patch;
+    let nextToast = toastText;
     try {
-      const res = await apiPost('/api/settings', patch);
-      showError('');
-      if (res?.settings) renderSettings(res.settings);
-      showToast(toastText);
-      refresh(false);
+      while (nextPatch) {
+        const res = await apiPost('/api/settings', nextPatch);
+        showError('');
+        const queued = state.pendingPatch;
+        const queuedToast = state.pendingToast;
+        state.pendingPatch = null;
+        state.pendingToast = '已保存';
+        if (!queued && res?.settings) {
+          renderSettings(res.settings);
+          showToast(nextToast);
+        }
+        nextPatch = queued;
+        nextToast = queuedToast;
+      }
     } catch (e) {
       showError('保存失败：' + e.message);
     } finally {
       state.saving = false;
+      refresh(false);
     }
   }
 
@@ -794,12 +822,28 @@ export function createPanelHtml() {
     await savePatch({ nudgeText: $('in-text').value }, '文案已保存');
   });
 
+  function disarmResetBtn() {
+    resetArmed = false;
+    clearTimeout(resetConfirmTimer);
+    resetConfirmTimer = null;
+    $('btn-reset').textContent = '恢复默认参数';
+  }
+
   $('btn-reset').addEventListener('click', async () => {
+    if (!resetArmed) {
+      resetArmed = true;
+      $('btn-reset').textContent = '确认恢复默认？';
+      clearTimeout(resetConfirmTimer);
+      resetConfirmTimer = setTimeout(disarmResetBtn, 3000);
+      return;
+    }
+    disarmResetBtn();
+    state.mutationVersion += 1;
     try {
       state.textDirty = false;
       const res = await apiPost('/api/reset', {});
       if (res?.settings) renderSettings(res.settings);
-      showToast('已恢复默认');
+      showToast('已恢复默认参数');
       refresh(true);
     } catch (e) {
       showError('重置失败：' + e.message);

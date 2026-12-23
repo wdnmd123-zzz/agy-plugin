@@ -284,6 +284,11 @@ export function createPanelHtml() {
   const $ = (id) => document.getElementById(id);
   let promptDirty = false;
   let toastTimer = null;
+  let currentSettings = null;
+  let saving = false;
+  let pendingPatch = null;
+  let pendingToast = '已保存';
+  let mutationVersion = 0;
 
   function detectHostDark() {
     const rootStyle = getComputedStyle(document.documentElement);
@@ -366,9 +371,8 @@ export function createPanelHtml() {
     return hr + '小时' + (rm > 0 ? rm + '分' : '') + '后';
   }
 
-  function render(data) {
-    const s = data.settings || {};
-    const nowMs = data.watcherInfo?.now || Date.now();
+  function applySettingsUi(s = {}) {
+    currentSettings = s;
     $('toggle-enabled').checked = !!s.enabled;
     $('toggle-db').checked = !!s.enableDbFallback;
     const pill = $('status-pill');
@@ -380,6 +384,14 @@ export function createPanelHtml() {
     if (document.activeElement !== $('in-stagger')) $('in-stagger').value = s.staggerSeconds ?? 5;
     if (document.activeElement !== $('in-retries')) $('in-retries').value = s.maxRetries ?? 5;
     if (document.activeElement !== $('in-cooldown')) $('in-cooldown').value = s.rateLimitCooldownSeconds ?? 120;
+  }
+
+  function render(data, { includeSettings = true } = {}) {
+    const s = data.settings || currentSettings || {};
+    const nowMs = data.watcherInfo?.now || Date.now();
+    if (includeSettings) {
+      applySettingsUi(s);
+    }
 
     const q = data.quota || {};
     const groups = Array.isArray(q.groups) ? q.groups : [];
@@ -450,24 +462,52 @@ export function createPanelHtml() {
   }
 
   async function refresh() {
+    const ver = mutationVersion;
     try {
       const conv = currentConvId();
       const qs = conv ? '?conversationId=' + encodeURIComponent(conv) : '';
       const data = await apiGet('/api/state' + qs);
       showError('');
-      render(data);
+      const includeSettings = ver === mutationVersion && !saving && !pendingPatch;
+      render(data, { includeSettings });
     } catch (e) {
       showError('读取状态失败：' + e.message);
     }
   }
 
   async function patchSettings(patch, msg = '已保存') {
+    mutationVersion += 1;
+    if (currentSettings) {
+      applySettingsUi({ ...currentSettings, ...patch });
+    }
+    if (saving) {
+      pendingPatch = { ...(pendingPatch || {}), ...patch };
+      pendingToast = msg;
+      return;
+    }
+    saving = true;
+    let nextPatch = patch;
+    let nextMsg = msg;
     try {
-      await apiPost('/api/settings', patch);
-      showToast(msg);
-      await refresh();
+      while (nextPatch) {
+        const res = await apiPost('/api/settings', nextPatch);
+        showError('');
+        const queued = pendingPatch;
+        const queuedMsg = pendingToast;
+        pendingPatch = null;
+        pendingToast = '已保存';
+        if (!queued) {
+          if (res?.settings) applySettingsUi(res.settings);
+          showToast(nextMsg);
+        }
+        nextPatch = queued;
+        nextMsg = queuedMsg;
+      }
     } catch (e) {
       showError('保存失败：' + e.message);
+    } finally {
+      saving = false;
+      await refresh();
     }
   }
 
@@ -485,9 +525,11 @@ export function createPanelHtml() {
     }, '设置已保存');
   });
   $('btn-reset').addEventListener('click', async () => {
+    mutationVersion += 1;
     try {
       promptDirty = false;
-      await apiPost('/api/reset-settings', {});
+      const res = await apiPost('/api/reset-settings', {});
+      if (res?.settings) applySettingsUi(res.settings);
       showToast('已恢复默认');
       await refresh();
     } catch (e) {

@@ -1,3 +1,4 @@
+import { createHash, randomBytes } from 'node:crypto';
 import {
   closeSync,
   existsSync,
@@ -8,6 +9,7 @@ import {
   readSync,
   renameSync,
   statSync,
+  unlinkSync,
   watch,
   writeFileSync,
 } from 'node:fs';
@@ -64,40 +66,130 @@ export function normalizeSettings(raw = {}) {
   };
 }
 
-export function createSettingsStore(filePath = SETTINGS_FILE, legacyPath = LEGACY_SETTINGS_FILE) {
-  function read() {
-    const target = existsSync(filePath)
-      ? filePath
-      : legacyPath && existsSync(legacyPath)
-        ? legacyPath
-        : null;
-    if (target) {
-      try {
-        const raw = JSON.parse(readFileSync(target, 'utf8'));
-        return normalizeSettings(raw);
-      } catch {
-        // Fall back to defaults on corrupted/partial file.
+function sleepSync(ms) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    // Tiny synchronous spin for Windows EPERM/EBUSY file retries.
+  }
+}
+
+function isRetryableFsError(err) {
+  const code = err?.code;
+  return code === 'EPERM' || code === 'EBUSY' || code === 'EACCES';
+}
+
+function writeJsonAtomic(targetPath, data) {
+  mkdirSync(dirname(targetPath), { recursive: true });
+  const payload = JSON.stringify(data, null, 2) + '\n';
+  const unique = `${process.pid}.${Date.now()}.${randomBytes(4).toString('hex')}`;
+  const tmp = `${targetPath}.${unique}.tmp`;
+  writeFileSync(tmp, payload, 'utf8');
+  let lastErr = null;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    try {
+      renameSync(tmp, targetPath);
+      return;
+    } catch (err) {
+      lastErr = err;
+      if (isRetryableFsError(err)) {
+        sleepSync(15 * (attempt + 1));
+        continue;
       }
+      break;
+    }
+  }
+  try {
+    unlinkSync(tmp);
+  } catch {}
+  if (lastErr && isRetryableFsError(lastErr)) {
+    writeFileSync(targetPath, payload, 'utf8');
+    return;
+  }
+  throw lastErr;
+}
+
+function readJsonWithRetry(targetPath) {
+  if (!existsSync(targetPath)) {
+    return { status: 'missing' };
+  }
+  let lastErr = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const raw = JSON.parse(readFileSync(targetPath, 'utf8'));
+      return { status: 'ok', data: raw };
+    } catch (err) {
+      if (err?.code === 'ENOENT') {
+        if (attempt < 2) {
+          sleepSync(15);
+          continue;
+        }
+        return { status: 'missing' };
+      }
+      lastErr = err;
+      if ((isRetryableFsError(err) || err instanceof SyntaxError) && attempt < 2) {
+        sleepSync(15);
+        continue;
+      }
+      break;
+    }
+  }
+  return { status: 'error', error: lastErr };
+}
+
+export function createSettingsStore(filePath = SETTINGS_FILE, legacyPath = LEGACY_SETTINGS_FILE) {
+  let lastGood = null;
+
+  function readResult() {
+    const primary = readJsonWithRetry(filePath);
+    if (primary.status !== 'missing') return primary;
+    if (legacyPath) return readJsonWithRetry(legacyPath);
+    return { status: 'missing' };
+  }
+
+  function read() {
+    const res = readResult();
+    if (res.status === 'ok') {
+      const normalized = normalizeSettings(res.data);
+      lastGood = normalized;
+      return { ...normalized };
+    }
+    if (res.status === 'error' && lastGood) {
+      return { ...lastGood };
     }
     return { ...DEFAULT_SETTINGS };
   }
 
   function write(next) {
     const normalized = normalizeSettings(next);
-    mkdirSync(dirname(filePath), { recursive: true });
-    const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-    writeFileSync(tmp, JSON.stringify(normalized, null, 2) + '\n', 'utf8');
-    renameSync(tmp, filePath);
-    return normalized;
+    writeJsonAtomic(filePath, normalized);
+    lastGood = normalized;
+    return { ...normalized };
   }
 
   function update(patch = {}) {
-    const current = read();
+    const res = readResult();
+    let current;
+    if (res.status === 'ok') {
+      current = normalizeSettings(res.data);
+      lastGood = current;
+    } else if (res.status === 'error') {
+      if (lastGood) {
+        current = lastGood;
+      } else {
+        throw new Error(`Failed to read settings file: ${res.error?.message || 'corrupted JSON'}`);
+      }
+    } else {
+      current = lastGood ?? DEFAULT_SETTINGS;
+    }
     const merged = { ...current, ...(patch && typeof patch === 'object' ? patch : {}) };
     return write(merged);
   }
 
-  function reset() {
+  function reset({ preserveEnabled = false } = {}) {
+    if (preserveEnabled) {
+      const current = read();
+      return write({ ...DEFAULT_SETTINGS, enabled: current.enabled });
+    }
     return write(DEFAULT_SETTINGS);
   }
 
@@ -250,10 +342,11 @@ export function resolveConversationTranscript(convId, brainDirs) {
   return null;
 }
 
-function createGlobalStatsScanner(brainDirs) {
+export function createGlobalStatsScanner(brainDirs) {
   let cache = null;
   let cachedAt = 0;
   const TTL_MS = 10_000;
+  const fileCache = new Map();
 
   return function scan(force = false) {
     const now = Date.now();
@@ -261,6 +354,7 @@ function createGlobalStatsScanner(brainDirs) {
     let scannedSessions = 0;
     let sessionsWithNudge = 0;
     let totalNudges = 0;
+    const seen = new Set();
 
     for (const brain of brainDirs) {
       let entries;
@@ -275,9 +369,18 @@ function createGlobalStatsScanner(brainDirs) {
         try {
           const st = statSync(tp);
           if (!st.isFile() || st.size === 0 || st.size > 64 * 1024 * 1024) continue;
+          seen.add(tp);
           scannedSessions += 1;
-          const text = readFileSync(tp, 'utf8');
-          const matches = text.split(MARKER).length - 1;
+          const mtimeMs = Math.trunc(st.mtimeMs);
+          const prev = fileCache.get(tp);
+          let matches;
+          if (prev && prev.size === st.size && prev.mtimeMs === mtimeMs) {
+            matches = prev.matches;
+          } else {
+            const text = readFileSync(tp, 'utf8');
+            matches = text.split(MARKER).length - 1;
+            fileCache.set(tp, { size: st.size, mtimeMs, matches });
+          }
           if (matches > 0) {
             sessionsWithNudge += 1;
             totalNudges += matches;
@@ -288,9 +391,121 @@ function createGlobalStatsScanner(brainDirs) {
       }
     }
 
+    for (const key of fileCache.keys()) {
+      if (!seen.has(key)) fileCache.delete(key);
+    }
+
     cache = { scannedSessions, sessionsWithNudge, totalNudges, updatedAt: now };
     cachedAt = now;
     return cache;
+  };
+}
+
+function hashFileSync(filePath) {
+  return createHash('sha1').update(readFileSync(filePath)).digest('hex');
+}
+
+export function createCodeReloadWatcher(
+  dir,
+  onReload,
+  { delayMs = 300, pattern = /\.(mjs|json)$/i } = {},
+) {
+  const snapshot = new Map();
+
+  function captureSnapshot(initial = false) {
+    let entries;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return false;
+    }
+
+    const currentNames = new Set();
+    let changed = false;
+
+    for (const entry of entries) {
+      if (!entry.isFile() || !pattern.test(entry.name)) continue;
+      currentNames.add(entry.name);
+      const fullPath = join(dir, entry.name);
+      let st;
+      try {
+        st = statSync(fullPath);
+      } catch {
+        continue;
+      }
+      const size = st.size;
+      const mtimeMs = Math.trunc(st.mtimeMs);
+      const prev = snapshot.get(entry.name);
+
+      if (!initial && prev && prev.size === size && prev.mtimeMs === mtimeMs) {
+        continue;
+      }
+
+      let hash;
+      try {
+        hash = hashFileSync(fullPath);
+      } catch {
+        continue;
+      }
+
+      if (!prev) {
+        snapshot.set(entry.name, { size, mtimeMs, hash });
+        if (!initial) changed = true;
+      } else if (prev.hash !== hash) {
+        snapshot.set(entry.name, { size, mtimeMs, hash });
+        changed = true;
+      } else {
+        // Content identical despite mtime/metadata event (common on Windows).
+        snapshot.set(entry.name, { size, mtimeMs, hash });
+      }
+    }
+
+    for (const name of [...snapshot.keys()]) {
+      if (!currentNames.has(name)) {
+        snapshot.delete(name);
+        if (!initial) changed = true;
+      }
+    }
+
+    return changed;
+  }
+
+  captureSnapshot(true);
+
+  let reloadTimer = null;
+  let watcher = null;
+  let closed = false;
+
+  function close() {
+    closed = true;
+    if (reloadTimer) {
+      clearTimeout(reloadTimer);
+      reloadTimer = null;
+    }
+    try {
+      watcher?.close();
+    } catch {}
+  }
+
+  try {
+    watcher = watch(dir, (_event, filename) => {
+      if (closed) return;
+      if (filename && !pattern.test(String(filename))) return;
+      if (!captureSnapshot(false)) return;
+      if (reloadTimer) clearTimeout(reloadTimer);
+      reloadTimer = setTimeout(() => {
+        if (closed) return;
+        close();
+        onReload();
+      }, delayMs);
+      reloadTimer.unref?.();
+    });
+    watcher.unref?.();
+  } catch {}
+
+  return {
+    close,
+    checkNow: () => captureSnapshot(false),
   };
 }
 
@@ -371,36 +586,19 @@ async function startServer() {
 
   app.api(
     '/api/reset',
-    () => {
-      const settings = store.reset();
+    (data = {}) => {
+      const settings = store.reset({ preserveEnabled: data?.includeEnabled !== true });
       return { ok: true, settings };
     },
     'POST',
   );
 
   const sidecarDir = dirname(fileURLToPath(import.meta.url));
-  let reloadTimer = null;
-  let watcher = null;
-  try {
-    watcher = watch(sidecarDir, (_event, filename) => {
-      if (filename && /\.(mjs|json)$/i.test(String(filename))) {
-        clearTimeout(reloadTimer);
-        reloadTimer = setTimeout(() => {
-          try {
-            watcher?.close();
-          } catch {}
-          process.exit(0);
-        }, 300);
-      }
-    });
-    watcher.unref?.();
-  } catch {}
+  const codeWatcher = createCodeReloadWatcher(sidecarDir, () => process.exit(0));
 
   for (const sig of ['SIGTERM', 'SIGINT']) {
     process.once(sig, () => {
-      try {
-        watcher?.close();
-      } catch {}
+      codeWatcher.close();
       process.exit(0);
     });
   }

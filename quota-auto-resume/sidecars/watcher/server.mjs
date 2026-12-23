@@ -1,9 +1,117 @@
-import { existsSync, mkdirSync, watch } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, watch } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createResumeCoordinator } from '../../lib/resume.mjs';
 import { createSettingsStore, createStateStore, getDataPaths } from '../../lib/store.mjs';
 import { createPanelHtml } from './ui.mjs';
+
+function hashFileSync(filePath) {
+  return createHash('sha1').update(readFileSync(filePath)).digest('hex');
+}
+
+export function createCodeReloadWatcher(
+  dir,
+  onReload,
+  { delayMs = 300, pattern = /\.(mjs|json)$/i } = {},
+) {
+  const snapshot = new Map();
+
+  function captureSnapshot(initial = false) {
+    let entries;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return false;
+    }
+
+    const currentNames = new Set();
+    let changed = false;
+
+    for (const entry of entries) {
+      if (!entry.isFile() || !pattern.test(entry.name)) continue;
+      currentNames.add(entry.name);
+      const fullPath = join(dir, entry.name);
+      let st;
+      try {
+        st = statSync(fullPath);
+      } catch {
+        continue;
+      }
+      const size = st.size;
+      const mtimeMs = Math.trunc(st.mtimeMs);
+      const prev = snapshot.get(entry.name);
+
+      if (!initial && prev && prev.size === size && prev.mtimeMs === mtimeMs) {
+        continue;
+      }
+
+      let hash;
+      try {
+        hash = hashFileSync(fullPath);
+      } catch {
+        continue;
+      }
+
+      if (!prev) {
+        snapshot.set(entry.name, { size, mtimeMs, hash });
+        if (!initial) changed = true;
+      } else if (prev.hash !== hash) {
+        snapshot.set(entry.name, { size, mtimeMs, hash });
+        changed = true;
+      } else {
+        snapshot.set(entry.name, { size, mtimeMs, hash });
+      }
+    }
+
+    for (const name of [...snapshot.keys()]) {
+      if (!currentNames.has(name)) {
+        snapshot.delete(name);
+        if (!initial) changed = true;
+      }
+    }
+
+    return changed;
+  }
+
+  captureSnapshot(true);
+
+  let reloadTimer = null;
+  let watcher = null;
+  let closed = false;
+
+  function close() {
+    closed = true;
+    if (reloadTimer) {
+      clearTimeout(reloadTimer);
+      reloadTimer = null;
+    }
+    try {
+      watcher?.close();
+    } catch {}
+  }
+
+  try {
+    watcher = watch(dir, (_event, filename) => {
+      if (closed) return;
+      if (filename && !pattern.test(String(filename))) return;
+      if (!captureSnapshot(false)) return;
+      if (reloadTimer) clearTimeout(reloadTimer);
+      reloadTimer = setTimeout(() => {
+        if (closed) return;
+        close();
+        onReload();
+      }, delayMs);
+      reloadTimer.unref?.();
+    });
+    watcher.unref?.();
+  } catch {}
+
+  return {
+    close,
+    checkNow: () => captureSnapshot(false),
+  };
+}
 
 function installEpipeGuard() {
   const isEpipe = (err) => err?.code === 'EPIPE';
@@ -52,28 +160,17 @@ async function startServer() {
   } catch {}
 
   const sidecarDir = dirname(fileURLToPath(import.meta.url));
-  let reloadTimer = null;
-  let codeWatcher = null;
-  try {
-    codeWatcher = watch(sidecarDir, (_ev, filename) => {
-      if (filename && /\.(mjs|json)$/i.test(String(filename))) {
-        clearTimeout(reloadTimer);
-        reloadTimer = setTimeout(() => {
-          coordinator.stop();
-          try { eventWatcher?.close(); } catch {}
-          try { codeWatcher?.close(); } catch {}
-          process.exit(0);
-        }, 300);
-      }
-    });
-    codeWatcher.unref?.();
-  } catch {}
+  const codeWatcher = createCodeReloadWatcher(sidecarDir, () => {
+    coordinator.stop();
+    try { eventWatcher?.close(); } catch {}
+    process.exit(0);
+  });
 
   for (const sig of ['SIGTERM', 'SIGINT']) {
     process.once(sig, () => {
       coordinator.stop();
       try { eventWatcher?.close(); } catch {}
-      try { codeWatcher?.close(); } catch {}
+      codeWatcher.close();
       process.exit(0);
     });
   }

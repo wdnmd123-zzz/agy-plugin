@@ -45,6 +45,13 @@ function clampInt(val, fallback, min, max) {
   return Math.max(min, Math.min(max, Math.round(n)));
 }
 
+function sleepSync(ms) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    // Tiny synchronous spin for Windows EPERM/EBUSY file retries.
+  }
+}
+
 export function loadSettings(settingsPath = SETTINGS_PATH, legacyPath = LEGACY_SETTINGS_PATH) {
   const cfg = { ...DEFAULT_SETTINGS };
   const target = existsSync(settingsPath)
@@ -54,26 +61,39 @@ export function loadSettings(settingsPath = SETTINGS_PATH, legacyPath = LEGACY_S
       : null;
 
   if (target) {
-    try {
-      const raw = JSON.parse(readFileSync(target, 'utf8'));
-      if (raw && typeof raw === 'object') {
-        if (typeof raw.enabled === 'boolean') cfg.enabled = raw.enabled;
-        if (typeof raw.firstTurnRule === 'boolean') cfg.firstTurnRule = raw.firstTurnRule;
-        cfg.turnThreshold = clampInt(raw.turnThreshold, DEFAULT_SETTINGS.turnThreshold, 1, 50);
-        cfg.secondsThreshold = clampInt(
-          raw.secondsThreshold,
-          DEFAULT_SETTINGS.secondsThreshold,
-          10,
-          1800,
-        );
-        cfg.maxNudges = clampInt(raw.maxNudges, DEFAULT_SETTINGS.maxNudges, 1, 10);
-        if (typeof raw.nudgeText === 'string' && raw.nudgeText.trim()) {
-          const text = raw.nudgeText.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 300);
-          cfg.nudgeText = text.includes(MARKER) ? text : `${MARKER} ${text}`;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const raw = JSON.parse(readFileSync(target, 'utf8'));
+        if (raw && typeof raw === 'object') {
+          if (typeof raw.enabled === 'boolean') cfg.enabled = raw.enabled;
+          if (typeof raw.firstTurnRule === 'boolean') cfg.firstTurnRule = raw.firstTurnRule;
+          cfg.turnThreshold = clampInt(raw.turnThreshold, DEFAULT_SETTINGS.turnThreshold, 1, 50);
+          cfg.secondsThreshold = clampInt(
+            raw.secondsThreshold,
+            DEFAULT_SETTINGS.secondsThreshold,
+            10,
+            1800,
+          );
+          cfg.maxNudges = clampInt(raw.maxNudges, DEFAULT_SETTINGS.maxNudges, 1, 10);
+          if (typeof raw.nudgeText === 'string' && raw.nudgeText.trim()) {
+            const text = raw.nudgeText.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 300);
+            cfg.nudgeText = text.includes(MARKER) ? text : `${MARKER} ${text}`;
+          }
         }
+        break;
+      } catch (err) {
+        const retryable =
+          err?.code === 'EPERM' ||
+          err?.code === 'EBUSY' ||
+          err?.code === 'EACCES' ||
+          err instanceof SyntaxError;
+        if (retryable && attempt < 2) {
+          sleepSync(15);
+          continue;
+        }
+        // Ignore malformed settings and keep defaults.
+        break;
       }
-    } catch {
-      // Ignore malformed settings and keep defaults.
     }
   }
 

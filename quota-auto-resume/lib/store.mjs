@@ -159,24 +159,76 @@ export function writeJsonAtomic(filePath, data) {
   throw lastErr;
 }
 
-export function createSettingsStore(filePath = getDataPaths().settingsFile) {
-  function read() {
+function isRetryableFsError(err) {
+  const code = err?.code;
+  return code === 'EPERM' || code === 'EBUSY' || code === 'EACCES';
+}
+
+function readJsonWithRetry(filePath) {
+  if (!existsSync(filePath)) {
+    return { status: 'missing' };
+  }
+  let lastErr = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      if (existsSync(filePath)) {
-        return normalizeSettings(JSON.parse(readFileSync(filePath, 'utf8')));
+      return { status: 'ok', data: JSON.parse(readFileSync(filePath, 'utf8')) };
+    } catch (err) {
+      if (err?.code === 'ENOENT') {
+        if (attempt < 2) {
+          sleepSync(15);
+          continue;
+        }
+        return { status: 'missing' };
       }
-    } catch {}
+      lastErr = err;
+      if ((isRetryableFsError(err) || err instanceof SyntaxError) && attempt < 2) {
+        sleepSync(15);
+        continue;
+      }
+      break;
+    }
+  }
+  return { status: 'error', error: lastErr };
+}
+
+export function createSettingsStore(filePath = getDataPaths().settingsFile) {
+  let lastGood = null;
+
+  function read() {
+    const res = readJsonWithRetry(filePath);
+    if (res.status === 'ok') {
+      const normalized = normalizeSettings(res.data);
+      lastGood = normalized;
+      return { ...normalized };
+    }
+    if (res.status === 'error' && lastGood) {
+      return { ...lastGood };
+    }
     return { ...DEFAULT_SETTINGS };
   }
 
   function write(next) {
     const normalized = normalizeSettings(next);
     writeJsonAtomic(filePath, normalized);
-    return normalized;
+    lastGood = normalized;
+    return { ...normalized };
   }
 
   function update(patch = {}) {
-    const current = read();
+    const res = readJsonWithRetry(filePath);
+    let current;
+    if (res.status === 'ok') {
+      current = normalizeSettings(res.data);
+      lastGood = current;
+    } else if (res.status === 'error') {
+      if (lastGood) {
+        current = lastGood;
+      } else {
+        throw new Error(`Failed to read settings file: ${res.error?.message || 'corrupted JSON'}`);
+      }
+    } else {
+      current = lastGood ?? DEFAULT_SETTINGS;
+    }
     const merged = { ...current, ...(patch && typeof patch === 'object' ? patch : {}) };
     return write(merged);
   }

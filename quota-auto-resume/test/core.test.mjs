@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
@@ -17,6 +17,7 @@ import {
   enqueueHookEvent,
   getDataPaths,
 } from '../lib/store.mjs';
+import { createCodeReloadWatcher } from '../sidecars/watcher/server.mjs';
 
 const PLUGIN_ROOT = resolve(import.meta.dirname, '..');
 const HOOK_SCRIPT = join(PLUGIN_ROOT, 'hooks', 'lifecycle.mjs');
@@ -412,6 +413,87 @@ test('ResumeCoordinator queues, waits, staggers recovery, guards state, and resp
     await coordinator.tick();
     assert.equal(sent.length, beforeCount);
     assert.equal(coordinator.getState().queue['conv-bbb-2222'], undefined);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('createCodeReloadWatcher ignores atime, same content, and non-matching files but triggers on real edits', async () => {
+  const dir = makeTempDir();
+  const targetMjs = join(dir, 'sample.mjs');
+  const targetJson = join(dir, 'meta.json');
+  const ignoredTxt = join(dir, 'note.txt');
+  writeFileSync(targetMjs, 'export const v = 1;\n', 'utf8');
+  writeFileSync(targetJson, '{"v":1}\n', 'utf8');
+  writeFileSync(ignoredTxt, 'hello\n', 'utf8');
+
+  let reloads = 0;
+  const watcher = createCodeReloadWatcher(dir, () => {
+    reloads += 1;
+  }, { delayMs: 60 });
+
+  try {
+    // Wait briefly for watcher init.
+    await new Promise((r) => setTimeout(r, 80));
+
+    // Only change atime (keep mtime unchanged).
+    const now = new Date();
+    const past = new Date(now.getTime() - 10_000);
+    utimesSync(targetMjs, past, new Date(readFileSync(targetMjs) && Date.now() - 5000));
+    await new Promise((r) => setTimeout(r, 150));
+    assert.equal(watcher.checkNow(), false);
+    assert.equal(reloads, 0);
+
+    // Rewrite identical content (even if mtime updates).
+    writeFileSync(targetMjs, 'export const v = 1;\n', 'utf8');
+    await new Promise((r) => setTimeout(r, 150));
+    assert.equal(reloads, 0);
+
+    // Edit non-matching .txt file.
+    writeFileSync(ignoredTxt, 'changed\n', 'utf8');
+    await new Promise((r) => setTimeout(r, 150));
+    assert.equal(reloads, 0);
+
+    // Real content change on .mjs triggers reload.
+    writeFileSync(targetMjs, 'export const v = 2;\n', 'utf8');
+    await new Promise((r) => setTimeout(r, 250));
+    assert.equal(reloads, 1);
+
+    // Verify checkNow detects real .json change directly.
+    writeFileSync(targetJson, '{"v":2}\n', 'utf8');
+    assert.equal(watcher.checkNow(), true);
+  } finally {
+    watcher.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('createSettingsStore preserves lastGood on corruption and refuses blind overwrite on fresh store', () => {
+  const dir = makeTempDir();
+  try {
+    const file = join(dir, 'settings.json');
+    const store = createSettingsStore(file);
+    store.write({ enabled: true, maxRetries: 9 });
+    assert.equal(store.read().enabled, true);
+    assert.equal(store.read().maxRetries, 9);
+
+    // Corrupt file after lastGood is populated.
+    writeFileSync(file, '{broken', 'utf8');
+    const fallback = store.read();
+    assert.equal(fallback.enabled, true);
+    assert.equal(fallback.maxRetries, 9);
+
+    // update() uses lastGood rather than resetting enabled/maxRetries to defaults.
+    const updated = store.update({ staggerSeconds: 12 });
+    assert.equal(updated.enabled, true);
+    assert.equal(updated.maxRetries, 9);
+    assert.equal(updated.staggerSeconds, 12);
+
+    // Fresh store facing corrupted file must throw on update() without overwriting disk.
+    writeFileSync(file, '{still-broken', 'utf8');
+    const freshStore = createSettingsStore(file);
+    assert.throws(() => freshStore.update({ staggerSeconds: 3 }));
+    assert.equal(readFileSync(file, 'utf8'), '{still-broken');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

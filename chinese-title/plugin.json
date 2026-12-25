@@ -1,0 +1,6 @@
+{
+  "name": "chinese-title",
+  "displayName": "Chinese Title",
+  "description": "自动检测非中文对话标题并引导改为简洁中文标题（Stop Hook + 轻量规则 + UTF-8 改名脚本）。",
+  "version": "1.0.0"
+}

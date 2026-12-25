@@ -10,6 +10,7 @@
 | [`agy-claude-codex/`](./agy-claude-codex) | **agy-Claude/Codex** | Antigravity 规划验收 + 本机 Claude Code / OpenAI Codex **双引擎**执行协作插件：同一侧边栏面板一键切换引擎，两套模型、思考/推理强度与权限模式独立保存；内置实时思考与工具调用流、停止与续聊（附 `useClaude` / `useCodex` Skill）。 | Node.js `20+`、`claude` 和/或 `codex` CLI（**零运行时依赖，复制即用**） |
 | [`agy-figma-bridge/`](./agy-figma-bridge) | **Figma 桥接面板** | 专为 Figma 本地 MCP 桥接（`figma-developer-mcp`）打造的右侧可视化面板：实时检测 API 与 stdio 握手、浏览设计稿页面与画板树、预览缩略图、一键发送画板给 AI 还原代码，以及安全配置 Token / 格式 / 图片目录（附 `figma-bridge` Skill）。 | Node.js `20+`、Figma 只读 Token + 本地 `figma-developer-mcp`（**零运行时依赖，复制即用**） |
 | [`agy-pulse/`](./agy-pulse) | **agy-pulse** | 防静默进度提醒插件：带右侧边栏控制面板（Sidecar UI），一键开关、阈值调节与静默状态监测，防止深思考模型在长工具链中长时间静默。 | Node.js 标准库（**零依赖，复制即用**） |
+| [`chinese-title/`](./chinese-title) | **Chinese Title** | 自动检测非中文对话标题并在回合结束时引导改为简洁中文标题（`Stop` Hook + 轻量规则 + UTF-8 安全改名脚本），防止英文标题与终端乱码。 | Python 3 标准库（**零依赖，复制即用**） |
 | [`quota-auto-resume/`](./quota-auto-resume) | **额度自动续聊** | 监听因模型额度耗尽或限流暂停的主对话，后台监测配额池恢复后自动通过官方 `agentapi` 发送续聊指令并继续工作（带 Sidecar 控制面板与队列管理）。 | Node.js 标准库，推荐 `22.5+`（**零依赖，复制即用**） |
 | [`taskbar-flash/`](./taskbar-flash) | **Taskbar Flash** | Windows 专用：Antigravity 窗口在后台/最小化时，Agent 任务完成（`Stop` Hook）后让任务栏图标橙色闪烁，直到切回窗口；自动跳过用户取消、仍有后台任务等情况。 | 仅 Windows（自带 `flash-taskbar.exe`，复制即用） |
 
@@ -44,6 +45,7 @@ $names = @(
   "agy-claude-codex",
   "agy-figma-bridge",
   "agy-pulse",
+  "chinese-title",
   "quota-auto-resume",
   "taskbar-flash"
 )
@@ -68,7 +70,7 @@ plugins_root="$HOME/.gemini/config/plugins"
 mkdir -p "$plugins_root"
 
 # taskbar-flash 仅支持 Windows，这里自动跳过
-for name in agy-account-hub agy-claude-codex agy-figma-bridge agy-pulse quota-auto-resume; do
+for name in agy-account-hub agy-claude-codex agy-figma-bridge agy-pulse chinese-title quota-auto-resume; do
   dst="$plugins_root/$name"
   mkdir -p "$dst"
   rm -rf "$dst"/*
@@ -111,12 +113,17 @@ $dst = "$pluginsRoot\agy-pulse"
 New-Item -ItemType Directory -Force -Path $dst | Out-Null
 Copy-Item -Recurse -Force ".\agy-pulse\*" $dst
 
-# 5. quota-auto-resume（零依赖，复制即用）
+# 5. chinese-title（零依赖，复制即用；需本机 Python 3）
+$dst = "$pluginsRoot\chinese-title"
+New-Item -ItemType Directory -Force -Path $dst | Out-Null
+Copy-Item -Recurse -Force ".\chinese-title\*" $dst
+
+# 6. quota-auto-resume（零依赖，复制即用）
 $dst = "$pluginsRoot\quota-auto-resume"
 New-Item -ItemType Directory -Force -Path $dst | Out-Null
 Copy-Item -Recurse -Force ".\quota-auto-resume\*" $dst
 
-# 6. taskbar-flash（仅 Windows，复制即用）
+# 7. taskbar-flash（仅 Windows，复制即用）
 $dst = "$pluginsRoot\taskbar-flash"
 New-Item -ItemType Directory -Force -Path $dst | Out-Null
 Copy-Item -Recurse -Force ".\taskbar-flash\*" $dst
@@ -146,7 +153,11 @@ cp -R ./agy-figma-bridge/. "$plugins_root/agy-figma-bridge/"
 mkdir -p "$plugins_root/agy-pulse"
 cp -R ./agy-pulse/. "$plugins_root/agy-pulse/"
 
-# 5. quota-auto-resume（零依赖，复制即用）
+# 5. chinese-title（零依赖，复制即用；需本机 Python 3）
+mkdir -p "$plugins_root/chinese-title"
+cp -R ./chinese-title/. "$plugins_root/chinese-title/"
+
+# 6. quota-auto-resume（零依赖，复制即用）
 mkdir -p "$plugins_root/quota-auto-resume"
 cp -R ./quota-auto-resume/. "$plugins_root/quota-auto-resume/"
 ```
@@ -172,6 +183,7 @@ cp -R ./quota-auto-resume/. "$plugins_root/quota-auto-resume/"
 - [agy-Claude/Codex 使用说明](./agy-claude-codex/README.md)
 - [Figma 桥接面板（agy-figma-bridge）使用说明](./agy-figma-bridge/README.md) — 含本地 `figma-developer-mcp` 安装与首次配置步骤
 - [agy-pulse 使用说明](./agy-pulse/README.md)
+- [Chinese Title（chinese-title）使用说明](./chinese-title/README.md)
 - [额度自动续聊（quota-auto-resume）使用说明](./quota-auto-resume/README.md)
 - [Taskbar Flash（taskbar-flash）使用说明](./taskbar-flash/README.md)
 

@@ -1,0 +1,12 @@
+{
+  "chinese-title-guard": {
+    "enabled": true,
+    "Stop": [
+      {
+        "type": "command",
+        "command": "python hooks/check_cn_title.py",
+        "timeout": 5
+      }
+    ]
+  }
+}
